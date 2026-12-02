@@ -19,6 +19,7 @@ from backend.app.schemas.inventory import (
     ProductInventoryUpdate,
     StockAdjustmentRequest,
     StockMovementItem,
+    InventoryCatalogStatusResponse,
 )
 from backend.app.schemas.product import ProductResponse
 from backend.app.services.inventory_service import update_product_inventory, adjust_stock_manual
@@ -29,6 +30,7 @@ from backend.app.services.inventory_service import (
     get_inventory_turnover,
     get_stock_movement_history,
     get_product_demand_forecast,
+    get_inventory_catalog_status,
 )
 
 router = APIRouter(prefix="/inventory", tags=["Inventory Analytics & Intelligence"])
@@ -51,10 +53,11 @@ router = APIRouter(prefix="/inventory", tags=["Inventory Analytics & Intelligenc
 )
 def api_get_admin_inventory_summary(
     vendor_id: Optional[uuid.UUID] = Query(None, description="Optional vendor filter for marketplace admin"),
+    category: Optional[str] = Query(None, description="Optional category filter"),
     admin_user: User = Depends(require_admin),
     db: Session = Depends(get_db)
 ):
-    return get_inventory_summary(db=db, vendor_id=vendor_id)
+    return get_inventory_summary(db=db, vendor_id=vendor_id, category=category)
 
 
 @router.get(
@@ -185,6 +188,40 @@ def api_get_admin_forecast(
     )
 
 
+@router.get(
+    "/catalog-status",
+    response_model=InventoryCatalogStatusResponse,
+    summary="Platform Inventory Catalog Status (Admin)",
+    description="Categorizes all products into OUT_OF_STOCK, LOW_STOCK, and HEALTHY with counts and pagination."
+)
+@router.get(
+    "/admin/catalog-status",
+    response_model=InventoryCatalogStatusResponse,
+    include_in_schema=False
+)
+def api_get_admin_catalog_status(
+    vendor_id: Optional[uuid.UUID] = Query(None, description="Optional vendor filter"),
+    category: Optional[str] = Query(None, description="Optional category filter"),
+    status_filter: Optional[str] = Query(None, description="Filter: 'OUT_OF_STOCK', 'LOW_STOCK', 'HEALTHY'"),
+    status: Optional[str] = Query(None, description="Alias for status_filter: 'OUT_OF_STOCK', 'LOW_STOCK', 'HEALTHY'"),
+    search: Optional[str] = Query(None, description="Search term in title or SKU"),
+    page: int = Query(1, ge=1, description="Page number"),
+    page_size: int = Query(20, ge=1, le=100, description="Page size"),
+    admin_user: User = Depends(require_admin),
+    db: Session = Depends(get_db)
+):
+    effective_status = status_filter or status
+    return get_inventory_catalog_status(
+        db=db,
+        vendor_id=vendor_id,
+        category=category,
+        status_filter=effective_status,
+        search=search,
+        page=page,
+        page_size=page_size
+    )
+
+
 # ============================================================================
 # Authenticated Vendor Endpoints (Strictly Scoped to Vendor's Own Catalog)
 # ============================================================================
@@ -196,10 +233,11 @@ def api_get_admin_forecast(
     description="Returns aggregate inventory counts, stock valuation, and alerts for the authenticated vendor."
 )
 def api_get_vendor_inventory_summary(
+    category: Optional[str] = Query(None, description="Optional category filter"),
     vendor: VendorProfile = Depends(require_approved_vendor),
     db: Session = Depends(get_db)
 ):
-    return get_inventory_summary(db=db, vendor_id=vendor.id)
+    return get_inventory_summary(db=db, vendor_id=vendor.id, category=category)
 
 
 @router.get(
@@ -298,6 +336,34 @@ def api_get_vendor_forecast(
         vendor_id=vendor.id,
         forecast_horizon_days=forecast_horizon_days,
         historical_window_days=historical_window_days
+    )
+
+
+@router.get(
+    "/vendor/catalog-status",
+    response_model=InventoryCatalogStatusResponse,
+    summary="Vendor Inventory Catalog Status (Approved Vendor)",
+    description="Categorizes vendor products into OUT_OF_STOCK, LOW_STOCK, and HEALTHY with counts and pagination."
+)
+def api_get_vendor_catalog_status(
+    category: Optional[str] = Query(None, description="Optional category filter"),
+    status_filter: Optional[str] = Query(None, description="Filter: 'OUT_OF_STOCK', 'LOW_STOCK', 'HEALTHY'"),
+    status: Optional[str] = Query(None, description="Alias for status_filter: 'OUT_OF_STOCK', 'LOW_STOCK', 'HEALTHY'"),
+    search: Optional[str] = Query(None, description="Search term in title or SKU"),
+    page: int = Query(1, ge=1, description="Page number"),
+    page_size: int = Query(20, ge=1, le=100, description="Page size"),
+    vendor: VendorProfile = Depends(require_approved_vendor),
+    db: Session = Depends(get_db)
+):
+    effective_status = status_filter or status
+    return get_inventory_catalog_status(
+        db=db,
+        vendor_id=vendor.id,
+        category=category,
+        status_filter=effective_status,
+        search=search,
+        page=page,
+        page_size=page_size
     )
 
 # ---------------------------------------------------------------------------

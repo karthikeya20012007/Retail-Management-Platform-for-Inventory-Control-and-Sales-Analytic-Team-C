@@ -21,13 +21,19 @@ import { StatusBadge } from '../components/StatusBadge';
 import { InventoryDashboardView } from '../components/InventoryDashboardView';
 import { CustomerAnalyticsView } from '../components/CustomerAnalyticsView';
 import { RecommendationDiagnosticsView } from '../components/RecommendationDiagnosticsView';
+import { MarketplaceBenchmarkView } from '../components/MarketplaceBenchmarkView';
+import { WorkflowPipelineView } from '../components/WorkflowPipelineView';
 import { Card, CardContent } from '../components/ui/Card';
 import { Button } from '../components/ui/Button';
 import { Badge } from '../components/ui/Badge';
 import { EmptyState } from '../components/ui/EmptyState';
+import { formatINR, formatCompactINR } from '../utils/formatters';
+import { transformSimpleRevenueTrendData } from '../utils/chartTransformers';
 
 type AdminTab =
   | 'analytics'
+  | 'benchmarks'
+  | 'workflows'
   | 'inventory'
   | 'customers'
   | 'recommendations'
@@ -45,7 +51,7 @@ export const AdminDashboardPage: React.FC = () => {
   const [productAnalytics, setProductAnalytics] = useState<AdminProductsAnalyticsResponse | null>(null);
   const [analyticsLoading, setAnalyticsLoading] = useState(true);
   const [analyticsError, setAnalyticsError] = useState<string | null>(null);
-  const [dateRangeDays, setDateRangeDays] = useState<number>(30);
+  const [dateRangeDays, setDateRangeDays] = useState<number>(365);
 
   // Pending Vendors State
   const [pendingVendors, setPendingVendors] = useState<VendorProfile[]>([]);
@@ -86,6 +92,10 @@ export const AdminDashboardPage: React.FC = () => {
       setTopVendors(vendorsRes.data);
       setProductAnalytics(productsRes.data);
     } catch (err: any) {
+      setMetrics(null);
+      setRevenueTrend([]);
+      setTopVendors([]);
+      setProductAnalytics(null);
       setAnalyticsError(err.response?.data?.detail || 'Failed to load marketplace analytics.');
     } finally {
       setAnalyticsLoading(false);
@@ -190,8 +200,12 @@ export const AdminDashboardPage: React.FC = () => {
   const formatPrice = (val: string | number | undefined | null) => {
     if (val === undefined || val === null) return '0.00';
     const num = typeof val === 'number' ? val : parseFloat(String(val));
-    return isNaN(num) ? '0.00' : num.toFixed(2);
+    return isNaN(num)
+      ? '0.00'
+      : num.toLocaleString('en-IN', { minimumFractionDigits: 2, maximumFractionDigits: 2 });
   };
+
+  const chartTrendData = transformSimpleRevenueTrendData(revenueTrend);
 
   return (
     <div className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 py-10 space-y-8">
@@ -237,6 +251,30 @@ export const AdminDashboardPage: React.FC = () => {
           >
             <span>📊</span>
             <span>Sales Analytics & KPIs</span>
+          </button>
+
+          <button
+            onClick={() => setActiveTab('benchmarks')}
+            className={`px-3.5 py-2 rounded-xl font-bold transition-all shrink-0 flex items-center gap-1.5 ${
+              activeTab === 'benchmarks'
+                ? 'bg-slate-900 text-white shadow-xs'
+                : 'text-slate-600 hover:bg-slate-200/70'
+            }`}
+          >
+            <span>📈</span>
+            <span>Advanced Revenue & Benchmarks</span>
+          </button>
+
+          <button
+            onClick={() => setActiveTab('workflows')}
+            className={`px-3.5 py-2 rounded-xl font-bold transition-all shrink-0 flex items-center gap-1.5 ${
+              activeTab === 'workflows'
+                ? 'bg-slate-900 text-white shadow-xs'
+                : 'text-slate-600 hover:bg-slate-200/70'
+            }`}
+          >
+            <span>⚙️</span>
+            <span>Background Workflows</span>
           </button>
 
           <button
@@ -434,7 +472,7 @@ export const AdminDashboardPage: React.FC = () => {
                 </div>
 
                 <div className="flex items-center gap-1 border border-slate-200 rounded-lg p-0.5 bg-slate-50 text-xs">
-                  {[7, 30, 90].map((days) => (
+                  {[7, 30, 90, 365].map((days) => (
                     <button
                       key={days}
                       onClick={() => setDateRangeDays(days)}
@@ -455,14 +493,18 @@ export const AdminDashboardPage: React.FC = () => {
                   <div className="h-full flex items-center justify-center">
                     <div className="w-6 h-6 border-2 border-sky-600 border-t-transparent rounded-full animate-spin" />
                   </div>
-                ) : revenueTrend.length === 0 ? (
+                ) : analyticsError ? (
+                  <div className="h-full flex flex-col items-center justify-center text-rose-600 text-xs font-medium">
+                    <span>{analyticsError}</span>
+                  </div>
+                ) : chartTrendData.length === 0 ? (
                   <div className="h-full flex flex-col items-center justify-center text-slate-400 text-xs">
                     <span className="text-2xl mb-1">📉</span>
-                    <span>No sales recorded in the selected observation window</span>
+                    <span>No data available for the selected filters.</span>
                   </div>
                 ) : (
                   <ResponsiveContainer width="100%" height="100%">
-                    <AreaChart data={revenueTrend}>
+                    <AreaChart data={chartTrendData}>
                       <defs>
                         <linearGradient id="adminRevGrad" x1="0" y1="0" x2="0" y2="1">
                           <stop offset="5%" stopColor="#0284c7" stopOpacity={0.3} />
@@ -473,10 +515,10 @@ export const AdminDashboardPage: React.FC = () => {
                       <XAxis dataKey="date" tick={{ fontSize: 11, fill: '#64748b' }} />
                       <YAxis
                         tick={{ fontSize: 11, fill: '#64748b' }}
-                        tickFormatter={(val) => `₹${val}`}
+                        tickFormatter={(val) => formatCompactINR(val)}
                       />
                       <Tooltip
-                        formatter={(value: any) => [`₹${formatPrice(value)}`, 'Revenue']}
+                        formatter={(value: any) => [formatINR(value), 'Revenue']}
                         labelFormatter={(label) => `Date: ${label}`}
                         contentStyle={{
                           backgroundColor: '#0f172a',
@@ -580,6 +622,20 @@ export const AdminDashboardPage: React.FC = () => {
             </Card>
           </div>
         </div>
+      )}
+
+      {/* ========================================================================= */}
+      {/* TAB: Advanced Revenue & Benchmarks */}
+      {/* ========================================================================= */}
+      {activeTab === 'benchmarks' && (
+        <MarketplaceBenchmarkView isAdmin={true} />
+      )}
+
+      {/* ========================================================================= */}
+      {/* TAB: Background Workflows & Scheduling */}
+      {/* ========================================================================= */}
+      {activeTab === 'workflows' && (
+        <WorkflowPipelineView />
       )}
 
       {/* ========================================================================= */}

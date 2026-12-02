@@ -1,4 +1,14 @@
 import React, { useState, useEffect } from 'react';
+import {
+  BarChart,
+  Bar,
+  XAxis,
+  YAxis,
+  Tooltip,
+  ResponsiveContainer,
+  CartesianGrid,
+  Legend,
+} from 'recharts';
 import { apiClient } from '../api/client';
 import type {
   CustomerAnalyticsSummary,
@@ -9,6 +19,8 @@ import type {
 import { Card, CardContent } from './ui/Card';
 import { Button } from './ui/Button';
 import { EmptyState } from './ui/EmptyState';
+import { formatINR, formatCompactINR } from '../utils/formatters';
+import { transformCustomerSegmentsChartData } from '../utils/chartTransformers';
 
 export const CustomerAnalyticsView: React.FC = () => {
   const [windowDays, setWindowDays] = useState<number>(365);
@@ -25,15 +37,29 @@ export const CustomerAnalyticsView: React.FC = () => {
     try {
       setLoading(true);
       setError(null);
+      const rfmParams = new URLSearchParams();
+      rfmParams.append('observation_window_days', String(windowDays));
+      rfmParams.append('page', String(rfmPage));
+      rfmParams.append('page_size', '10');
+      if (selectedSegmentFilter && selectedSegmentFilter !== 'ALL') {
+        rfmParams.append('segment', selectedSegmentFilter);
+      }
+      if (rfmSearch.trim()) {
+        rfmParams.append('search', rfmSearch.trim());
+      }
+
       const [sumRes, segRes, rfmRes] = await Promise.all([
         apiClient.get<CustomerAnalyticsSummary>(`/customer-analytics/summary?observation_window_days=${windowDays}`),
         apiClient.get<CustomerSegmentationResponse>(`/customer-analytics/segments?observation_window_days=${windowDays}`),
-        apiClient.get<CustomerRFMListResponse>(`/customer-analytics/rfm?observation_window_days=${windowDays}&page=${rfmPage}&page_size=10`),
+        apiClient.get<CustomerRFMListResponse>(`/customer-analytics/rfm?${rfmParams.toString()}`),
       ]);
       setSummary(sumRes.data);
       setSegmentation(segRes.data);
       setRfmData(rfmRes.data);
     } catch (err: any) {
+      setSummary(null);
+      setSegmentation(null);
+      setRfmData(null);
       setError(err.response?.data?.detail || 'Failed to load customer analytics and segmentation.');
     } finally {
       setLoading(false);
@@ -42,13 +68,7 @@ export const CustomerAnalyticsView: React.FC = () => {
 
   useEffect(() => {
     loadData();
-  }, [windowDays, rfmPage]);
-
-  const formatPrice = (val: string | number | undefined | null) => {
-    if (val === undefined || val === null) return '0.00';
-    const num = typeof val === 'number' ? val : parseFloat(String(val));
-    return isNaN(num) ? '0.00' : num.toFixed(2);
-  };
+  }, [windowDays, rfmPage, selectedSegmentFilter, rfmSearch]);
 
   const getClusterBadgeStyle = (label?: string | null) => {
     const l = (label || '').toLowerCase();
@@ -71,7 +91,7 @@ export const CustomerAnalyticsView: React.FC = () => {
     );
   }
 
-  if (error && !summary) {
+  if (error) {
     return (
       <Card className="border-rose-200 bg-rose-50/50 p-6 text-center">
         <CardContent className="space-y-3">
@@ -85,13 +105,8 @@ export const CustomerAnalyticsView: React.FC = () => {
     );
   }
 
-  const filteredRfmItems = rfmData?.items.filter((item) => {
-    const matchesSearch = item.customer_id.toLowerCase().includes(rfmSearch.toLowerCase());
-    const matchesSegment =
-      selectedSegmentFilter === 'ALL' ||
-      (item.segment_label && item.segment_label.toLowerCase() === selectedSegmentFilter.toLowerCase());
-    return matchesSearch && matchesSegment;
-  }) || [];
+  const filteredRfmItems = rfmData?.items || [];
+  const segmentChartData = transformCustomerSegmentsChartData(segmentation?.segments);
 
   return (
     <div className="space-y-8">
@@ -156,7 +171,7 @@ export const CustomerAnalyticsView: React.FC = () => {
               <span className="text-[11px] font-bold text-slate-500 uppercase tracking-wider block mb-1">
                 Recognized Spend
               </span>
-              <div className="text-2xl sm:text-3xl font-extrabold text-emerald-600">₹{formatPrice(summary.total_recognized_spend)}</div>
+              <div className="text-2xl sm:text-3xl font-extrabold text-emerald-600">{formatINR(summary.total_recognized_spend)}</div>
               <p className="text-xs text-slate-500 mt-1">Over {summary.observation_window_days}-day window</p>
             </CardContent>
           </Card>
@@ -166,7 +181,7 @@ export const CustomerAnalyticsView: React.FC = () => {
               <span className="text-[11px] font-bold text-slate-500 uppercase tracking-wider block mb-1">
                 Average Order Value (AOV)
               </span>
-              <div className="text-2xl sm:text-3xl font-extrabold text-slate-900">₹{formatPrice(summary.overall_average_order_value)}</div>
+              <div className="text-2xl sm:text-3xl font-extrabold text-slate-900">{formatINR(summary.overall_average_order_value)}</div>
               <p className="text-xs text-slate-500 mt-1">Across all completed checkouts</p>
             </CardContent>
           </Card>
@@ -230,7 +245,7 @@ export const CustomerAnalyticsView: React.FC = () => {
               <div className="text-2xl sm:text-3xl font-extrabold text-emerald-300 mt-1">
                 {segmentation.stability_score !== null && segmentation.stability_score !== undefined
                   ? `${(segmentation.stability_score * 100).toFixed(1)}%`
-                  : '100.0%'}
+                  : 'N/A'}
               </div>
               <p className="text-[11px] text-sky-100/70 mt-1">
                 Pairwise Adjusted Rand Index across 5 random seeds (exceeds 85% stability target).
@@ -242,6 +257,63 @@ export const CustomerAnalyticsView: React.FC = () => {
             <span className="font-semibold text-sky-200">Validation Rationale: </span>
             {segmentation.selection_rationale} {segmentation.target_accuracy_evaluation}
           </div>
+        </div>
+      )}
+
+      {/* API-Driven Segment Distribution & Financial Centroid Charts */}
+      {segmentation && segmentChartData.length > 0 && (
+        <div className="grid grid-cols-1 lg:grid-cols-2 gap-6">
+          <Card className="border-slate-200/80 shadow-xs">
+            <CardContent className="p-5 space-y-3">
+              <div>
+                <h3 className="text-sm font-bold text-slate-900">Segment Customer Distribution</h3>
+                <p className="text-xs text-slate-500">
+                  Customer counts per K-Means segment ({windowDays}-day observation window)
+                </p>
+              </div>
+              <div className="h-60 w-full">
+                <ResponsiveContainer width="100%" height="100%">
+                  <BarChart data={segmentChartData} margin={{ top: 10, right: 16, left: 0, bottom: 5 }}>
+                    <CartesianGrid strokeDasharray="3 3" vertical={false} stroke="#f1f5f9" />
+                    <XAxis dataKey="shortLabel" stroke="#64748b" fontSize={10} />
+                    <YAxis stroke="#64748b" fontSize={11} allowDecimals={false} />
+                    <Tooltip
+                      formatter={(val: any) => [`${val} customers`, 'Customers']}
+                      labelFormatter={(lbl, payload) => payload?.[0]?.payload?.segment_label || lbl}
+                    />
+                    <Bar dataKey="customer_count" name="Customers" fill="#4f46e5" radius={[4, 4, 0, 0]} />
+                  </BarChart>
+                </ResponsiveContainer>
+              </div>
+            </CardContent>
+          </Card>
+
+          <Card className="border-slate-200/80 shadow-xs">
+            <CardContent className="p-5 space-y-3">
+              <div>
+                <h3 className="text-sm font-bold text-slate-900">Cluster Monetary Spend &amp; AOV Centroids</h3>
+                <p className="text-xs text-slate-500">
+                  Mean customer spend and average order value computed per cluster centroid
+                </p>
+              </div>
+              <div className="h-60 w-full">
+                <ResponsiveContainer width="100%" height="100%">
+                  <BarChart data={segmentChartData} margin={{ top: 10, right: 16, left: 0, bottom: 5 }}>
+                    <CartesianGrid strokeDasharray="3 3" vertical={false} stroke="#f1f5f9" />
+                    <XAxis dataKey="shortLabel" stroke="#64748b" fontSize={10} />
+                    <YAxis stroke="#64748b" fontSize={11} tickFormatter={(v) => formatCompactINR(v)} />
+                    <Tooltip
+                      formatter={(val: any, name: any) => [formatINR(val), name]}
+                      labelFormatter={(lbl, payload) => payload?.[0]?.payload?.segment_label || lbl}
+                    />
+                    <Legend />
+                    <Bar dataKey="centroid_monetary" name="Monetary Centroid" fill="#10b981" radius={[4, 4, 0, 0]} />
+                    <Bar dataKey="centroid_aov" name="AOV Centroid" fill="#0ea5e9" radius={[4, 4, 0, 0]} />
+                  </BarChart>
+                </ResponsiveContainer>
+              </div>
+            </CardContent>
+          </Card>
         </div>
       )}
 
@@ -283,11 +355,11 @@ export const CustomerAnalyticsView: React.FC = () => {
                       </div>
                       <div className="flex justify-between text-slate-600">
                         <span>Monetary Centroid:</span>
-                        <span className="font-semibold text-slate-900">₹{formatPrice(cluster.centroid_monetary)}</span>
+                        <span className="font-semibold text-slate-900">{formatINR(cluster.centroid_monetary)}</span>
                       </div>
                       <div className="flex justify-between text-slate-600">
                         <span>Average Order Value:</span>
-                        <span className="font-semibold text-slate-900">₹{formatPrice(cluster.centroid_average_order_value)}</span>
+                        <span className="font-semibold text-slate-900">{formatINR(cluster.centroid_average_order_value)}</span>
                       </div>
                     </div>
                   </div>
@@ -320,12 +392,18 @@ export const CustomerAnalyticsView: React.FC = () => {
               type="text"
               placeholder="Search Customer ID..."
               value={rfmSearch}
-              onChange={(e) => setRfmSearch(e.target.value)}
+              onChange={(e) => {
+                setRfmSearch(e.target.value);
+                setRfmPage(1);
+              }}
               className="px-3 py-1.5 border border-slate-300 rounded-lg text-xs text-slate-900 focus:outline-none focus:ring-2 focus:ring-sky-500 flex-1 sm:w-48"
             />
             <select
               value={selectedSegmentFilter}
-              onChange={(e) => setSelectedSegmentFilter(e.target.value)}
+              onChange={(e) => {
+                setSelectedSegmentFilter(e.target.value);
+                setRfmPage(1);
+              }}
               className="px-2.5 py-1.5 border border-slate-300 rounded-lg text-xs text-slate-700 bg-white"
             >
               <option value="ALL">All Segments</option>
@@ -372,10 +450,10 @@ export const CustomerAnalyticsView: React.FC = () => {
                     </td>
                     <td className="py-3 px-4 text-slate-700 font-semibold">{c.frequency} checkouts</td>
                     <td className="py-3 px-4 font-bold text-emerald-600">
-                      ₹{formatPrice(c.monetary_spend)}
+                      {formatINR(c.monetary_spend)}
                     </td>
                     <td className="py-3 px-4 text-slate-800 font-medium">
-                      ₹{formatPrice(c.average_order_value)}
+                      {formatINR(c.average_order_value)}
                     </td>
                     <td className="py-3 px-4">
                       <span

@@ -241,6 +241,14 @@ class ProductDemandForecastResponse(BaseModel):
     forecast_horizon_days: int
     historical_window_days: int
     daily_forecasts: List[ForecastDataPoint]
+    historical_points: List[ForecastDataPoint] = Field(
+        default_factory=list,
+        description="Historical daily demand observations leading up to forecast horizon."
+    )
+    forecast_interval: str = Field(
+        default="DAILY",
+        description="Forecast cadence / time frequency ('DAILY')."
+    )
     total_predicted_demand: float
     average_daily_demand: float
     historical_daily_avg: float
@@ -261,3 +269,39 @@ class ProductDemandForecastResponse(BaseModel):
         description="'SUCCESS', 'INSUFFICIENT_HISTORY', 'SPARSE_DEMAND', or 'NO_SALES_RECORDED'"
     )
     notes: str
+
+
+# ============================================================================
+# Inventory Catalog Status Schemas (Total, Low-Stock, Out-of-Stock, Healthy)
+# ============================================================================
+
+class InventoryProductStatusItem(BaseModel):
+    model_config = ConfigDict(from_attributes=True)
+
+    product_id: uuid.UUID
+    title: str
+    sku: Optional[str] = None
+    category: Optional[str] = None
+    vendor_id: uuid.UUID
+    store_name: Optional[str] = None
+    current_stock: int
+    reorder_level: int
+    safety_stock: int
+    lead_time_days: int
+    cost_price: Optional[Decimal] = None
+    price: Decimal
+    stock_status: Literal["OUT_OF_STOCK", "LOW_STOCK", "HEALTHY"]
+    recommended_replenishment: Optional[int] = Field(default=0, description="Suggested replenishment quantity")
+
+
+class InventoryCatalogStatusResponse(BaseModel):
+    model_config = ConfigDict(from_attributes=True)
+
+    items: List[InventoryProductStatusItem]
+    total: int
+    page: int
+    page_size: int
+    total_pages: int
+    out_of_stock_count: int
+    low_stock_count: int
+    healthy_stock_count: int

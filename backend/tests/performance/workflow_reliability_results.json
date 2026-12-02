@@ -1,0 +1,46 @@
+[
+  {
+    "workflow_name": "demand_forecast",
+    "display_name": "Demand Forecast Batch",
+    "execution_id": "993e209c-00ee-42f5-8735-e332ba342020",
+    "status": "SUCCESS",
+    "trigger_type": "MANUAL",
+    "attempts": 1,
+    "duration_ms": 1,
+    "error_message": null,
+    "has_result": true
+  },
+  {
+    "workflow_name": "customer_segmentation",
+    "display_name": "Customer Segmentation RFM",
+    "execution_id": "ba258eb1-784c-47cb-ae8d-7b995d75919c",
+    "status": "SUCCESS",
+    "trigger_type": "MANUAL",
+    "attempts": 1,
+    "duration_ms": 2,
+    "error_message": null,
+    "has_result": true
+  },
+  {
+    "workflow_name": "recommendation_refresh",
+    "display_name": "Recommendation Engine",
+    "execution_id": "c883c2c5-d806-49db-a523-06e88c856acd",
+    "status": "SUCCESS",
+    "trigger_type": "MANUAL",
+    "attempts": 1,
+    "duration_ms": 2,
+    "error_message": null,
+    "has_result": true
+  },
+  {
+    "workflow_name": "inventory_snapshot",
+    "display_name": "Inventory Snapshot & Health",
+    "execution_id": "7b5e168c-4c69-422e-989d-7bf0885690cf",
+    "status": "SUCCESS",
+    "trigger_type": "MANUAL",
+    "attempts": 1,
+    "duration_ms": 4,
+    "error_message": null,
+    "has_result": true
+  }
+]

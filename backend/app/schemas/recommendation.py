@@ -78,3 +78,28 @@ class RecommendationEvaluationResponse(BaseModel):
         ...,
         description="Scientific analysis explaining measured metrics and distinguishing exact SKU retrieval from category relevance"
     )
+
+
+# ============================================================================
+# 3. Recommendation Showcase / Demonstration Schemas
+# ============================================================================
+
+class SampleCustomerProfile(BaseModel):
+    model_config = ConfigDict(from_attributes=True)
+
+    customer_id: uuid.UUID
+    user_name: Optional[str] = None
+    email: Optional[str] = None
+    orders_count: int
+    top_category: Optional[str] = None
+    is_cold_start: bool
+
+
+class RecommendationShowcaseResponse(BaseModel):
+    model_config = ConfigDict(from_attributes=True)
+
+    scenario: str
+    active_customer: Optional[SampleCustomerProfile] = None
+    reference_product: Optional[RecommendedProductItem] = None
+    sample_customers: List[SampleCustomerProfile] = Field(default_factory=list)
+    recommendations: ProductRecommendationsResponse

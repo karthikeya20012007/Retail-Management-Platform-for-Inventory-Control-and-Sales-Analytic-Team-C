@@ -4,6 +4,7 @@ import { apiClient } from '../api/client';
 import type { ProductRecommendationsResponse, RecommendedProductItem } from '../types';
 import { ProductImage } from './ProductImage';
 import { getCategoryIcon } from '../utils/productImages';
+import { formatINR } from '../utils/formatters';
 
 interface RecommendationsSectionProps {
   variant: 'for-me' | 'popular' | 'similar';
@@ -70,28 +71,24 @@ export const RecommendationsSection: React.FC<RecommendationsSectionProps> = ({
     return null;
   }
 
+  const isColdStart = data.scenario === 'COLD_START_FALLBACK' || data.scenario === 'POPULAR_BESTSELLERS';
+
   const defaultTitles = {
-    'for-me': 'Recommended For You',
-    popular: '🔥 Trending Bestsellers',
-    similar: '⚡ Frequently Bought Together & Similar Hardware',
+    'for-me': isColdStart ? 'Popular Products For You' : 'Recommended for You',
+    popular: 'Popular Products For You',
+    similar: 'Similar Products',
   };
 
   const defaultSubtitles = {
-    'for-me': 'Personalized hardware selections based on your order history and category affinity',
-    popular: 'Top-selling retail sensors and POS terminals across the marketplace ecosystem',
-    similar: 'Engineered item-item similarity combining co-purchasing data and technical specs',
+    'for-me': isColdStart
+      ? 'These products are popular across the marketplace.'
+      : 'Based on your shopping activity',
+    popular: 'These products are popular across the marketplace.',
+    similar: 'Based on items frequently purchased together',
   };
 
   const sectionTitle = title || defaultTitles[variant];
   const sectionSubtitle = subtitle || defaultSubtitles[variant];
-
-  const formatPrice = (val: string | number | undefined | null) => {
-    if (val === undefined || val === null) return '0.00';
-    const num = typeof val === 'number' ? val : parseFloat(val);
-    return isNaN(num)
-      ? '0.00'
-      : num.toLocaleString('en-IN', { minimumFractionDigits: 2, maximumFractionDigits: 2 });
-  };
 
   return (
     <div className="my-10 pt-8 border-t border-slate-200">
@@ -105,7 +102,7 @@ export const RecommendationsSection: React.FC<RecommendationsSectionProps> = ({
 
         <span className="text-[11px] font-semibold text-blue-700 bg-blue-50 px-3 py-1 rounded-full border border-blue-200 flex items-center gap-1.5 shrink-0 shadow-2xs">
           <span className="w-1.5 h-1.5 rounded-full bg-blue-600 animate-pulse" />
-          <span>AI Model: {data.scenario}</span>
+          <span>{variant === 'for-me' && !isColdStart ? 'Personalized Pick' : 'Trending Bestsellers'}</span>
         </span>
       </div>
 
@@ -161,7 +158,7 @@ export const RecommendationsSection: React.FC<RecommendationsSectionProps> = ({
                 {/* Footer Action */}
                 <div className="pt-3 border-t border-slate-100 mt-3 flex items-center justify-between">
                   <div>
-                    <span className="text-base font-bold text-slate-900">₹{formatPrice(item.price)}</span>
+                    <span className="text-base font-bold text-slate-900">{formatINR(item.price)}</span>
                     <div className="text-[10px]">
                       {item.stock_quantity > 0 ? (
                         <span className="text-emerald-600 font-semibold">In Stock</span>

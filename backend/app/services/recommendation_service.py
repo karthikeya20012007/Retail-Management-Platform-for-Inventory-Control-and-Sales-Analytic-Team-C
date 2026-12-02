@@ -1,3 +1,4 @@
+import logging
 import math
 import uuid
 from collections import defaultdict
@@ -11,6 +12,8 @@ from sklearn.metrics.pairwise import cosine_similarity
 from sqlalchemy import func, select
 from sqlalchemy.orm import Session
 
+logger = logging.getLogger(__name__)
+
 from backend.app.models.customer import CustomerProfile
 from backend.app.models.enums import OrderStatus, REVENUE_RECOGNIZED_ORDER_STATUSES
 from backend.app.models.order import Order, OrderItem
@@ -19,6 +22,8 @@ from backend.app.schemas.recommendation import (
     ProductRecommendationsResponse,
     RecommendationEvaluationResponse,
     RecommendedProductItem,
+    SampleCustomerProfile,
+    RecommendationShowcaseResponse,
 )
 
 
@@ -688,6 +693,30 @@ def evaluate_recommendation_quality(
         "real-time query or session signals."
     )
 
+    # MLflow Tracking & Model Registry Integration (safe, non-blocking)
+    try:
+        from backend.app.services.mlflow_service import track_recommendation_evaluation_run
+        track_recommendation_evaluation_run(
+            k=k,
+            train_ratio=train_ratio,
+            cf_weight=0.50,
+            cat_weight=0.30,
+            pop_weight=0.20,
+            hybrid_exact_hit_rate=hybrid_hit_rate,
+            hybrid_exact_precision=hybrid_precision,
+            hybrid_cat_hit_rate=hybrid_cat_hit_rate,
+            pop_exact_hit_rate=pop_hit_rate,
+            pop_cat_hit_rate=pop_cat_hit_rate,
+            lift_over_popularity=lift,
+            n_train_orders=len(train_order_ids),
+            n_test_orders=len(test_order_ids),
+            n_eval_customers=n_eval,
+            catalog_coverage=round((len(pop_top_k_ids) / float(max(len(catalog_products), 1))) * 100.0, 2),
+            sync=False,
+        )
+    except Exception as mlflow_err:
+        logger.warning(f"Recommendation evaluation MLflow tracking bypassed: {mlflow_err}")
+
     return RecommendationEvaluationResponse(
         k=k,
         train_orders_count=len(train_order_ids),
@@ -701,4 +730,225 @@ def evaluate_recommendation_quality(
         lift_over_popularity=lift,
         methodology="CHRONOLOGICAL_HOLD_OUT_EVALUATION",
         target_relevance_analysis=analysis
+    )
+
+
+# ============================================================================
+# 6. Recommendation Showcase / Admin Demonstration Service
+# ============================================================================
+
+def get_recommendation_showcase(
+    db: Session,
+    scenario: str = "POPULAR",
+    customer_id: Optional[uuid.UUID] = None,
+    product_id: Optional[uuid.UUID] = None,
+    limit: int = 8,
+    category: Optional[str] = None,
+) -> RecommendationShowcaseResponse:
+    """
+    Assembles a recommendation showcase for administration and presentation.
+    Retrieves representative active and cold-start customer profiles,
+    and returns recommendations tailored to the requested scenario:
+    - PERSONALIZED: Tailored hybrid recommendations for selected or top active customer
+    - SIMILAR: Item-item similarity recommendations for selected catalog product
+    - POPULAR: Marketplace-wide verified sales bestsellers
+    - COLD_START: Pure cold-start fallback for new/unseen customer
+    """
+    from backend.app.models.user import User
+
+    if limit < 1:
+        limit = 8
+    if limit > 50:
+        limit = 50
+
+    # 1. Discover representative sample customer profiles
+    # Find customers with recognized completed orders
+    order_counts_stmt = (
+        select(
+            CustomerProfile.id,
+            User.full_name,
+            User.email,
+            func.count(Order.id).label("order_count")
+        )
+        .join(User, CustomerProfile.user_id == User.id)
+        .outerjoin(
+            Order,
+            (Order.customer_id == CustomerProfile.id) & (Order.status.in_(REVENUE_RECOGNIZED_ORDER_STATUSES))
+        )
+        .group_by(CustomerProfile.id, User.full_name, User.email)
+        .order_by(func.count(Order.id).desc())
+    )
+    all_customer_rows = db.execute(order_counts_stmt).all()
+
+    active_rows = [r for r in all_customer_rows if r[3] > 0]
+    cold_rows = [r for r in all_customer_rows if r[3] == 0]
+
+    # Pick up to 3 active customers and 1 cold-start customer
+    selected_samples: List[SampleCustomerProfile] = []
+    for r in active_rows[:3]:
+        # Get top category for this customer
+        top_cat_stmt = (
+            select(Product.category, func.count(OrderItem.id))
+            .join(OrderItem, OrderItem.product_id == Product.id)
+            .join(Order, OrderItem.order_id == Order.id)
+            .where(
+                Order.customer_id == r[0],
+                Order.status.in_(REVENUE_RECOGNIZED_ORDER_STATUSES),
+                Product.category.is_not(None)
+            )
+            .group_by(Product.category)
+            .order_by(func.count(OrderItem.id).desc())
+            .limit(1)
+        )
+        top_cat_res = db.execute(top_cat_stmt).first()
+        top_cat = top_cat_res[0] if top_cat_res else "General Hardware"
+
+        selected_samples.append(
+            SampleCustomerProfile(
+                customer_id=r[0],
+                user_name=r[1],
+                email=r[2],
+                orders_count=r[3],
+                top_category=top_cat,
+                is_cold_start=False
+            )
+        )
+
+    if cold_rows:
+        cold_r = cold_rows[0]
+        selected_samples.append(
+            SampleCustomerProfile(
+                customer_id=cold_r[0],
+                user_name=cold_r[1],
+                email=cold_r[2],
+                orders_count=0,
+                top_category=None,
+                is_cold_start=True
+            )
+        )
+
+    clean_scenario = scenario.upper().strip()
+    active_profile: Optional[SampleCustomerProfile] = None
+    ref_prod_item: Optional[RecommendedProductItem] = None
+
+    if clean_scenario == "PERSONALIZED":
+        target_cust_id = customer_id
+        if not target_cust_id and active_rows:
+            target_cust_id = active_rows[0][0]
+
+        if target_cust_id:
+            for sp in selected_samples:
+                if sp.customer_id == target_cust_id:
+                    active_profile = sp
+                    break
+            if not active_profile:
+                c_user = db.execute(
+                    select(User.full_name, User.email)
+                    .join(CustomerProfile, CustomerProfile.user_id == User.id)
+                    .where(CustomerProfile.id == target_cust_id)
+                ).first()
+                if c_user:
+                    active_profile = SampleCustomerProfile(
+                        customer_id=target_cust_id,
+                        user_name=c_user[0],
+                        email=c_user[1],
+                        orders_count=1,
+                        top_category="Selected Customer",
+                        is_cold_start=False
+                    )
+
+            recs = get_personalized_recommendations(
+                db=db,
+                customer_id=target_cust_id,
+                limit=limit,
+                exclude_previously_purchased=True
+            )
+        else:
+            recs = get_popular_products(db=db, limit=limit)
+
+    elif clean_scenario == "SIMILAR":
+        target_prod_id = product_id
+        if not target_prod_id:
+            p_stmt = (
+                select(Product)
+                .join(OrderItem, OrderItem.product_id == Product.id)
+                .where(Product.is_published.is_(True))
+                .limit(1)
+            )
+            target_prod = db.execute(p_stmt).scalar_one_or_none()
+            if not target_prod:
+                target_prod = db.execute(
+                    select(Product).where(Product.is_published.is_(True)).limit(1)
+                ).scalar_one_or_none()
+            if target_prod:
+                target_prod_id = target_prod.id
+
+        if target_prod_id:
+            ref_prod = db.execute(
+                select(Product).where(Product.id == target_prod_id)
+            ).scalar_one_or_none()
+            if ref_prod:
+                ref_prod_item = RecommendedProductItem(
+                    product_id=ref_prod.id,
+                    title=ref_prod.title,
+                    sku=ref_prod.sku or "N/A",
+                    price=ref_prod.price,
+                    category=ref_prod.category,
+                    vendor_id=ref_prod.vendor_id,
+                    score=1.0,
+                    recommendation_reason="Reference seed product for similarity calculation",
+                    stock_quantity=ref_prod.stock_quantity
+                )
+            recs = get_similar_products(db=db, product_id=target_prod_id, limit=limit)
+        else:
+            recs = get_popular_products(db=db, limit=limit)
+
+    elif clean_scenario == "COLD_START":
+        cold_cust_id = None
+        if cold_rows:
+            cold_cust_id = cold_rows[0][0]
+            for sp in selected_samples:
+                if sp.is_cold_start:
+                    active_profile = sp
+                    break
+
+        if cold_cust_id:
+            recs = get_personalized_recommendations(
+                db=db,
+                customer_id=cold_cust_id,
+                limit=limit
+            )
+        else:
+            pop = get_popular_products(db=db, limit=limit)
+            items = [
+                RecommendedProductItem(
+                    product_id=item.product_id,
+                    title=item.title,
+                    sku=item.sku,
+                    price=item.price,
+                    category=item.category,
+                    vendor_id=item.vendor_id,
+                    score=item.score,
+                    recommendation_reason="Trending bestseller across the marketplace (cold-start fallback)",
+                    stock_quantity=item.stock_quantity
+                )
+                for item in pop.items
+            ]
+            recs = ProductRecommendationsResponse(
+                scenario="COLD_START_FALLBACK",
+                total_returned=len(items),
+                items=items,
+                notes="Simulated cold-start new customer experience."
+            )
+
+    else:
+        clean_scenario = "POPULAR"
+        recs = get_popular_products(db=db, limit=limit, category=category)
+
+    return RecommendationShowcaseResponse(
+        scenario=clean_scenario,
+        active_customer=active_profile,
+        reference_product=ref_prod_item,
+        sample_customers=selected_samples,
+        recommendations=recs
     )

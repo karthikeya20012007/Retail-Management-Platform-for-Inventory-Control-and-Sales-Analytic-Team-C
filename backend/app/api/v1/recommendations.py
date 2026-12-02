@@ -10,12 +10,14 @@ from backend.app.models.user import User
 from backend.app.schemas.recommendation import (
     ProductRecommendationsResponse,
     RecommendationEvaluationResponse,
+    RecommendationShowcaseResponse,
 )
 from backend.app.services.recommendation_service import (
     evaluate_recommendation_quality,
     get_personalized_recommendations,
     get_popular_products,
     get_similar_products,
+    get_recommendation_showcase,
 )
 
 router = APIRouter(prefix="/recommendations", tags=["Product Recommendations"])
@@ -112,4 +114,38 @@ def api_get_recommendation_evaluation(
         db=db,
         k=k,
         train_ratio=train_ratio
+    )
+
+
+# ============================================================================
+# 5. Administrator Recommendation Showcase & Live Demonstration Endpoint
+# ============================================================================
+
+@router.get(
+    "/preview",
+    response_model=RecommendationShowcaseResponse,
+    summary="Recommendation Showcase & Scenario Explorer (Admin only)",
+    description="Returns actual live recommended products, sample customers, and explanations for demonstration across scenarios."
+)
+@router.get(
+    "/admin/preview",
+    response_model=RecommendationShowcaseResponse,
+    include_in_schema=False
+)
+def api_get_recommendation_preview(
+    scenario: str = Query("POPULAR", description="Scenario: 'PERSONALIZED', 'SIMILAR', 'POPULAR', or 'COLD_START'"),
+    customer_id: Optional[uuid.UUID] = Query(None, description="Optional target customer ID for personalized recommendations"),
+    product_id: Optional[uuid.UUID] = Query(None, description="Optional seed product ID for similar products"),
+    category: Optional[str] = Query(None, description="Optional category filter"),
+    limit: int = Query(8, ge=1, le=50, description="Items to return"),
+    admin_user: User = Depends(require_admin),
+    db: Session = Depends(get_db)
+):
+    return get_recommendation_showcase(
+        db=db,
+        scenario=scenario,
+        customer_id=customer_id,
+        product_id=product_id,
+        limit=limit,
+        category=category,
     )

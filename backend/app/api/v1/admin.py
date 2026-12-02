@@ -54,3 +54,16 @@ def api_update_vendor_status(
     db: Session = Depends(get_db)
 ):
     return update_vendor_status(db, vendor_id, payload.status)
+
+
+@router.get(
+    "/mlflow/status",
+    summary="MLflow Tracking & Model Registry Status (Admin only)",
+    description="Returns platform MLflow tracking diagnostics, experiment catalog, and registered model versions."
+)
+def api_get_mlflow_status(
+    admin_user: User = Depends(require_admin),
+):
+    from backend.app.services.mlflow_service import get_mlflow_diagnostics
+    return get_mlflow_diagnostics()
+

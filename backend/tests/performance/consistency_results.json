@@ -1,0 +1,51 @@
+{
+  "domains": [
+    {
+      "domain": "Revenue",
+      "metrics": 5,
+      "matching": 5,
+      "mismatched": 0,
+      "consistency_pct": 100.0
+    },
+    {
+      "domain": "Benchmarking",
+      "metrics": 9,
+      "matching": 9,
+      "mismatched": 0,
+      "consistency_pct": 100.0
+    },
+    {
+      "domain": "Inventory",
+      "metrics": 6,
+      "matching": 6,
+      "mismatched": 0,
+      "consistency_pct": 100.0
+    },
+    {
+      "domain": "Customer Analytics",
+      "metrics": 5,
+      "matching": 5,
+      "mismatched": 0,
+      "consistency_pct": 100.0
+    },
+    {
+      "domain": "Recommendations",
+      "metrics": 5,
+      "matching": 5,
+      "mismatched": 0,
+      "consistency_pct": 100.0
+    },
+    {
+      "domain": "Forecasting",
+      "metrics": 5,
+      "matching": 5,
+      "mismatched": 0,
+      "consistency_pct": 100.0
+    }
+  ],
+  "total_metrics": 35,
+  "total_matching": 35,
+  "total_mismatched": 0,
+  "overall_consistency_pct": 100.0,
+  "status": "PASS"
+}

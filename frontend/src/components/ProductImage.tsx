@@ -4,6 +4,17 @@ import {
   getCategoryFallbackImage,
   CATEGORY_SVG_FALLBACKS,
 } from '../utils/productImages';
+import {
+  ScanLine,
+  Radio,
+  Tag,
+  Monitor,
+  Scale,
+  Printer,
+  Wifi,
+  Users,
+  Package,
+} from 'lucide-react';
 
 interface ProductImageProps {
   product?: {
@@ -102,13 +113,26 @@ export const ProductImage: React.FC<ProductImageProps> = ({
   const fitClass = fit === 'contain' ? 'object-contain' : 'object-cover';
   const zoomClass = zoomOnHover ? 'group-hover:scale-105 transition-transform duration-300 ease-out' : '';
 
+  const getCategoryIconComponent = (cat?: string) => {
+    const c = (cat || '').toLowerCase();
+    if (c.includes('scan') || c.includes('barcode') || c.includes('qr')) return <ScanLine className="w-10 h-10 text-indigo-500" />;
+    if (c.includes('rfid')) return <Radio className="w-10 h-10 text-blue-500" />;
+    if (c.includes('shelf') || c.includes('esl') || c.includes('label')) return <Tag className="w-10 h-10 text-emerald-500" />;
+    if (c.includes('pos') || c.includes('point of sale') || c.includes('terminal')) return <Monitor className="w-10 h-10 text-violet-500" />;
+    if (c.includes('scale') || c.includes('counting')) return <Scale className="w-10 h-10 text-amber-500" />;
+    if (c.includes('printer') || c.includes('drawer')) return <Printer className="w-10 h-10 text-rose-500" />;
+    if (c.includes('sensor') || c.includes('iot') || c.includes('environmental')) return <Wifi className="w-10 h-10 text-sky-500" />;
+    if (c.includes('footfall') || c.includes('tracking')) return <Users className="w-10 h-10 text-teal-500" />;
+    return <Package className="w-10 h-10 text-indigo-500" />;
+  };
+
   return (
     <div
-      className={`relative w-full overflow-hidden bg-slate-50 flex items-center justify-center ${aspectClass} ${containerClassName}`}
+      className={`relative w-full overflow-hidden bg-slate-50 dark:bg-slate-800/50 flex items-center justify-center ${aspectClass} ${containerClassName}`}
     >
-      {/* Loading Shimmer Skeleton (shown while loading to prevent CLS and avoid flash of unstyled content) */}
+      {/* Loading Shimmer Skeleton */}
       {status === 'loading' && (
-        <div className="absolute inset-0 bg-gradient-to-r from-slate-100 via-slate-200/70 to-slate-100 animate-pulse pointer-events-none z-10" />
+        <div className="absolute inset-0 bg-gradient-to-r from-slate-100 dark:from-slate-800 via-slate-200/70 dark:via-slate-700 to-slate-100 dark:to-slate-800 animate-pulse pointer-events-none z-10" />
       )}
 
       {/* Actual Product / Hardware Image */}
@@ -125,18 +149,16 @@ export const ProductImage: React.FC<ProductImageProps> = ({
           } ${className}`}
         />
       ) : (
-        /* Ultimate graceful JSX fallback: renders crisp vector representation with zero broken-image artifacts */
-        <div className="w-full h-full flex flex-col items-center justify-center p-4 text-slate-400 bg-slate-50 select-none">
-          <svg className="w-10 h-10 mb-1 text-slate-400" fill="none" viewBox="0 0 24 24" stroke="currentColor">
-            <path
-              strokeLinecap="round"
-              strokeLinejoin="round"
-              strokeWidth={1.5}
-              d="M9 3v2m6-2v2M9 19v2m6-2v2M5 9H3m2 6H3m18-6h-2m2 6h-2M7 19h10a2 2 0 002-2V7a2 2 0 00-2-2H7a2 2 0 00-2 2v10a2 2 0 002 2zM9 9h6v6H9V9z"
-            />
-          </svg>
-          <span className="text-[10px] font-bold text-slate-500 uppercase tracking-wider text-center line-clamp-1">
-            {product?.category || 'Retail Hardware'}
+        /* Category-colored gradient + category Lucide icon branded fallback */
+        <div className="w-full h-full flex flex-col items-center justify-center p-4 bg-gradient-to-br from-indigo-50/80 via-slate-50 to-blue-50/50 dark:from-indigo-950/40 dark:via-slate-900 dark:to-slate-850 select-none text-center">
+          <div className="p-3 rounded-2xl bg-white/80 dark:bg-slate-800/80 shadow-xs mb-2">
+            {getCategoryIconComponent(product?.category)}
+          </div>
+          <span className="text-[11px] font-semibold text-slate-700 dark:text-slate-300 line-clamp-1 px-2">
+            {product?.category || 'Retail Technology'}
+          </span>
+          <span className="text-[9px] font-mono text-slate-400 mt-0.5">
+            {product?.sku || 'ShopSense Certified Hardware'}
           </span>
         </div>
       )}

@@ -3,11 +3,12 @@ from datetime import date, datetime, timedelta
 from decimal import Decimal
 from typing import List, Optional
 from sqlalchemy.orm import Session
-from sqlalchemy import select, func, and_, desc, cast, Date
+from sqlalchemy import select, func, and_, desc, cast, Date, case
 
 from backend.app.models.enums import OrderStatus, VendorStatus, REVENUE_RECOGNIZED_ORDER_STATUSES
 from backend.app.models.order import Order, OrderItem
 from backend.app.models.product import Product
+from backend.app.models.category import Category
 from backend.app.models.vendor import VendorProfile
 from backend.app.schemas.analytics import (
     AdminOverviewMetrics,
@@ -18,6 +19,11 @@ from backend.app.schemas.analytics import (
     AdminProductsAnalyticsResponse,
     VendorOverviewMetrics,
     VendorRevenueTrendPoint,
+    RevenueSummaryMetrics,
+    AdvancedRevenueTrendPoint,
+    GrowthMetrics,
+    CategoryRevenueShareItem,
+    AdvancedRevenueAnalyticsResponse,
 )
 
 
@@ -358,3 +364,324 @@ def get_vendor_product_performance(
         )
         for row in rows
     ]
+
+
+def get_advanced_revenue_analysis(
+    db: Session,
+    period: str = "day",
+    start_date: Optional[date] = None,
+    end_date: Optional[date] = None,
+    vendor_id: Optional[uuid.UUID] = None,
+    category: Optional[str] = None,
+    product_id: Optional[uuid.UUID] = None,
+) -> AdvancedRevenueAnalyticsResponse:
+    """
+    Advanced revenue analytics and trend breakdown.
+
+    Revenue Calculation Business Semantics:
+    ---------------------------------------
+    - gross_revenue: Total sales volume billed across completed and refunded orders.
+    - net_revenue: Realized revenue strictly from completed orders (Order.status == COMPLETED).
+      Refunded orders are treated as contra-revenue deductions. When no refunded orders exist
+      in the requested period, net_revenue equals gross_revenue under the current schema.
+    - order_count: Count of distinct completed orders generating realized revenue.
+    - units_sold: Total item units sold in completed orders.
+    - average_order_value (AOV): net_revenue / order_count (0.00 when order_count is 0).
+
+    Growth Calculation:
+    -------------------
+    - mom_growth: Comparative percentage growth between current month and previous month.
+      Formula: ((current_month - previous_month) / previous_month) * 100.
+      Null if previous_month is 0 or unavailable to avoid infinite values.
+    - yoy_growth: Comparative percentage growth against the same month in the prior year.
+      Formula: ((current_month - prior_year_month) / prior_year_month) * 100.
+      Null if prior_year_month is 0 or unavailable.
+
+    Category Attribution:
+    ---------------------
+    Uses the hierarchical category relationship when available (Category.name via Product.category_id),
+    falling back to Product.category (legacy field) so no products are silently dropped.
+    """
+    if period not in ("day", "week", "month"):
+        raise ValueError(f"Invalid period '{period}'. Must be one of: 'day', 'week', 'month'.")
+
+    if not end_date:
+        end_date = date.today()
+    if not start_date:
+        if period == "day":
+            start_date = end_date - timedelta(days=30)
+        elif period == "week":
+            start_date = end_date - timedelta(days=84)
+        else:
+            start_date = end_date - timedelta(days=365)
+
+    start_dt = datetime.combine(start_date, datetime.min.time())
+    end_dt = datetime.combine(end_date, datetime.max.time())
+
+    # 1. Summary Metrics
+    summary_stmt = (
+        select(
+            func.coalesce(
+                func.sum(
+                    case(
+                        (Order.status.in_([OrderStatus.COMPLETED, OrderStatus.REFUNDED]), OrderItem.subtotal),
+                        else_=0,
+                    )
+                ),
+                0,
+            ).label("gross_revenue"),
+            func.coalesce(
+                func.sum(
+                    case(
+                        (Order.status == OrderStatus.COMPLETED, OrderItem.subtotal),
+                        else_=0,
+                    )
+                ),
+                0,
+            ).label("net_revenue"),
+            func.count(
+                func.distinct(
+                    case(
+                        (Order.status == OrderStatus.COMPLETED, Order.id),
+                        else_=None,
+                    )
+                )
+            ).label("order_count"),
+            func.coalesce(
+                func.sum(
+                    case(
+                        (Order.status == OrderStatus.COMPLETED, OrderItem.quantity),
+                        else_=0,
+                    )
+                ),
+                0,
+            ).label("units_sold"),
+        )
+        .select_from(OrderItem)
+        .join(Order, OrderItem.order_id == Order.id)
+        .where(
+            Order.status.in_([OrderStatus.COMPLETED, OrderStatus.REFUNDED]),
+            Order.created_at >= start_dt,
+            Order.created_at <= end_dt,
+        )
+    )
+    if vendor_id:
+        summary_stmt = summary_stmt.where(OrderItem.vendor_id == vendor_id)
+    if product_id:
+        summary_stmt = summary_stmt.where(OrderItem.product_id == product_id)
+    if category:
+        summary_stmt = (
+            summary_stmt.join(Product, OrderItem.product_id == Product.id)
+            .outerjoin(Category, Product.category_id == Category.id)
+            .where(func.lower(func.coalesce(Category.name, Product.category)) == category.lower())
+        )
+
+    summary_row = db.execute(summary_stmt).one()
+    gross_rev = Decimal(str(summary_row[0])).quantize(Decimal("0.01"))
+    net_rev = Decimal(str(summary_row[1])).quantize(Decimal("0.01"))
+    order_cnt = int(summary_row[2])
+    units_sold = int(summary_row[3])
+    aov = (net_rev / order_cnt).quantize(Decimal("0.01")) if order_cnt > 0 else Decimal("0.00")
+
+    # 2. Trend Buckets
+    trunc_col = cast(func.date_trunc(period, Order.created_at), Date).label("period_bucket")
+    trend_stmt = (
+        select(
+            trunc_col,
+            func.coalesce(
+                func.sum(
+                    case(
+                        (Order.status.in_([OrderStatus.COMPLETED, OrderStatus.REFUNDED]), OrderItem.subtotal),
+                        else_=0,
+                    )
+                ),
+                0,
+            ).label("gross_revenue"),
+            func.coalesce(
+                func.sum(
+                    case(
+                        (Order.status == OrderStatus.COMPLETED, OrderItem.subtotal),
+                        else_=0,
+                    )
+                ),
+                0,
+            ).label("net_revenue"),
+            func.count(
+                func.distinct(
+                    case(
+                        (Order.status == OrderStatus.COMPLETED, Order.id),
+                        else_=None,
+                    )
+                )
+            ).label("order_count"),
+            func.coalesce(
+                func.sum(
+                    case(
+                        (Order.status == OrderStatus.COMPLETED, OrderItem.quantity),
+                        else_=0,
+                    )
+                ),
+                0,
+            ).label("units_sold"),
+        )
+        .select_from(OrderItem)
+        .join(Order, OrderItem.order_id == Order.id)
+        .where(
+            Order.status.in_([OrderStatus.COMPLETED, OrderStatus.REFUNDED]),
+            Order.created_at >= start_dt,
+            Order.created_at <= end_dt,
+        )
+    )
+    if vendor_id:
+        trend_stmt = trend_stmt.where(OrderItem.vendor_id == vendor_id)
+    if product_id:
+        trend_stmt = trend_stmt.where(OrderItem.product_id == product_id)
+    if category:
+        trend_stmt = (
+            trend_stmt.join(Product, OrderItem.product_id == Product.id)
+            .outerjoin(Category, Product.category_id == Category.id)
+            .where(func.lower(func.coalesce(Category.name, Product.category)) == category.lower())
+        )
+
+    trend_stmt = trend_stmt.group_by(trunc_col).order_by(trunc_col.asc())
+    trend_rows = db.execute(trend_stmt).all()
+
+    trend_points = [
+        AdvancedRevenueTrendPoint(
+            period=str(row[0]),
+            gross_revenue=Decimal(str(row[1])).quantize(Decimal("0.01")),
+            net_revenue=Decimal(str(row[2])).quantize(Decimal("0.01")),
+            order_count=int(row[3]),
+            units_sold=int(row[4]),
+            average_order_value=(Decimal(str(row[2])) / int(row[3])).quantize(Decimal("0.01"))
+            if int(row[3]) > 0
+            else Decimal("0.00"),
+        )
+        for row in trend_rows
+    ]
+
+    # 3. Growth Metrics (MoM, YoY)
+    ref_date = end_date or date.today()
+    cur_m_start = date(ref_date.year, ref_date.month, 1)
+    cur_m_end = ref_date
+
+    last_day_prev_month = cur_m_start - timedelta(days=1)
+    prev_m_start = date(last_day_prev_month.year, last_day_prev_month.month, 1)
+    prev_m_end = min(
+        date(prev_m_start.year, prev_m_start.month, min(ref_date.day, last_day_prev_month.day)),
+        last_day_prev_month,
+    )
+
+    py_year = ref_date.year - 1
+    try:
+        py_m_start = date(py_year, ref_date.month, 1)
+        py_day = min(ref_date.day, 28) if ref_date.month == 2 else ref_date.day
+        py_m_end = date(py_year, ref_date.month, py_day)
+    except ValueError:
+        py_m_start = date(py_year, ref_date.month, 1)
+        py_m_end = date(py_year, ref_date.month, 28)
+
+    def _get_rev_between(d_start: date, d_end: date) -> Decimal:
+        s_dt = datetime.combine(d_start, datetime.min.time())
+        e_dt = datetime.combine(d_end, datetime.max.time())
+        q = (
+            select(func.coalesce(func.sum(OrderItem.subtotal), 0))
+            .select_from(OrderItem)
+            .join(Order, OrderItem.order_id == Order.id)
+            .where(
+                Order.status == OrderStatus.COMPLETED,
+                Order.created_at >= s_dt,
+                Order.created_at <= e_dt,
+            )
+        )
+        if vendor_id:
+            q = q.where(OrderItem.vendor_id == vendor_id)
+        if product_id:
+            q = q.where(OrderItem.product_id == product_id)
+        if category:
+            q = (
+                q.join(Product, OrderItem.product_id == Product.id)
+                .outerjoin(Category, Product.category_id == Category.id)
+                .where(func.lower(func.coalesce(Category.name, Product.category)) == category.lower())
+            )
+        return Decimal(str(db.execute(q).scalar() or 0))
+
+    cur_rev = _get_rev_between(cur_m_start, cur_m_end)
+    prev_rev = _get_rev_between(prev_m_start, prev_m_end)
+    py_rev = _get_rev_between(py_m_start, py_m_end)
+
+    mom = None
+    if prev_rev > Decimal("0"):
+        mom = (((cur_rev - prev_rev) / prev_rev) * 100).quantize(Decimal("0.01"))
+
+    yoy = None
+    if py_rev > Decimal("0"):
+        yoy = (((cur_rev - py_rev) / py_rev) * 100).quantize(Decimal("0.01"))
+
+    # 4. Category Revenue Share
+    cat_expr = func.coalesce(Category.name, Product.category).label("category_name")
+    cat_stmt = (
+        select(
+            cat_expr,
+            func.coalesce(func.sum(OrderItem.subtotal), 0).label("cat_revenue"),
+            func.coalesce(func.sum(OrderItem.quantity), 0).label("units_sold"),
+        )
+        .select_from(OrderItem)
+        .join(Order, OrderItem.order_id == Order.id)
+        .join(Product, OrderItem.product_id == Product.id)
+        .outerjoin(Category, Product.category_id == Category.id)
+        .where(
+            Order.status == OrderStatus.COMPLETED,
+            Order.created_at >= start_dt,
+            Order.created_at <= end_dt,
+        )
+    )
+    if vendor_id:
+        cat_stmt = cat_stmt.where(OrderItem.vendor_id == vendor_id)
+    if product_id:
+        cat_stmt = cat_stmt.where(OrderItem.product_id == product_id)
+    if category:
+        cat_stmt = cat_stmt.where(func.lower(cat_expr) == category.lower())
+
+    cat_stmt = cat_stmt.group_by(cat_expr).order_by(desc("cat_revenue"))
+    cat_rows = db.execute(cat_stmt).all()
+
+    total_cat_rev = sum(Decimal(str(r[1])) for r in cat_rows)
+    category_shares = []
+    for r in cat_rows:
+        c_name = r[0] or "Uncategorized"
+        c_rev = Decimal(str(r[1])).quantize(Decimal("0.01"))
+        c_units = int(r[2])
+        share = (
+            (c_rev / total_cat_rev * 100).quantize(Decimal("0.01"))
+            if total_cat_rev > Decimal("0")
+            else Decimal("0.00")
+        )
+        category_shares.append(
+            CategoryRevenueShareItem(
+                category=c_name,
+                revenue=c_rev,
+                units_sold=c_units,
+                revenue_share=share,
+            )
+        )
+
+    return AdvancedRevenueAnalyticsResponse(
+        summary=RevenueSummaryMetrics(
+            gross_revenue=gross_rev,
+            net_revenue=net_rev,
+            order_count=order_cnt,
+            units_sold=units_sold,
+            average_order_value=aov,
+        ),
+        trend=trend_points,
+        growth=GrowthMetrics(
+            mom_growth=mom,
+            yoy_growth=yoy,
+        ),
+        category_share=category_shares,
+        period=period,
+        start_date=start_date.isoformat(),
+        end_date=end_date.isoformat(),
+    )
+

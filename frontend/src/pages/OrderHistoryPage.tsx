@@ -1,5 +1,12 @@
 import React, { useState, useEffect } from 'react';
 import { Link } from 'react-router-dom';
+import {
+  Package,
+  Calendar,
+  ChevronDown,
+  Download,
+  AlertCircle,
+} from 'lucide-react';
 import { apiClient } from '../api/client';
 import type { Order } from '../types';
 import { StatusBadge } from '../components/StatusBadge';
@@ -7,6 +14,8 @@ import { ProductImage } from '../components/ProductImage';
 import { Button } from '../components/ui/Button';
 import { EmptyState } from '../components/ui/EmptyState';
 import { useToast } from '../components/ui/Toast';
+import { Breadcrumbs } from '../components/ui/Breadcrumbs';
+import { formatINR, formatDateTime } from '../utils/formatters';
 
 export const OrderHistoryPage: React.FC = () => {
   const [orders, setOrders] = useState<Order[]>([]);
@@ -45,10 +54,10 @@ export const OrderHistoryPage: React.FC = () => {
     try {
       setCancellingId(orderId);
       await apiClient.patch(`/orders/${orderId}/status`, { status: 'CANCELLED' });
-      toast.success('Order cancelled successfully. Stock has been restored.', 'Order Updated');
+      toast.success('Order cancelled. Inventory reserved has been restored.');
       fetchOrders();
     } catch (err: any) {
-      toast.error(err.response?.data?.detail || 'Failed to cancel order.', 'Error');
+      toast.error(err.response?.data?.detail || 'Failed to cancel order.');
     } finally {
       setCancellingId(null);
     }
@@ -57,9 +66,9 @@ export const OrderHistoryPage: React.FC = () => {
   if (loading) {
     return (
       <div className="max-w-5xl mx-auto px-4 sm:px-6 lg:px-8 py-16 space-y-4">
-        <div className="h-8 bg-slate-200 rounded w-1/4 animate-pulse" />
-        <div className="h-28 bg-slate-200 rounded-2xl animate-pulse" />
-        <div className="h-28 bg-slate-200 rounded-2xl animate-pulse" />
+        <div className="h-8 bg-slate-200 dark:bg-slate-800 rounded w-1/4 animate-pulse" />
+        <div className="h-28 bg-slate-200 dark:bg-slate-800 rounded-2xl animate-pulse" />
+        <div className="h-28 bg-slate-200 dark:bg-slate-800 rounded-2xl animate-pulse" />
       </div>
     );
   }
@@ -67,23 +76,27 @@ export const OrderHistoryPage: React.FC = () => {
   return (
     <div className="max-w-5xl mx-auto px-4 sm:px-6 lg:px-8 py-10 space-y-6">
       {/* Header */}
-      <div className="flex flex-col sm:flex-row justify-between items-start sm:items-center gap-4">
+      <div className="flex flex-col sm:flex-row justify-between items-start sm:items-center gap-4 pb-4 border-b border-slate-200/80 dark:border-slate-800">
         <div>
-          <h1 className="text-2xl sm:text-3xl font-black text-slate-900 tracking-tight">Your Procurement Orders</h1>
-          <p className="text-xs sm:text-sm text-slate-500 mt-1">
-            Track past transactions, itemized sensor details, and inventory allocation
+          <Breadcrumbs items={[{ label: 'Account' }, { label: 'Procurement Orders' }]} />
+          <h1 className="text-2xl sm:text-3xl font-extrabold text-slate-900 dark:text-white tracking-tight mt-1">
+            Your Procurement Orders
+          </h1>
+          <p className="text-xs text-slate-500 dark:text-slate-400 mt-0.5">
+            Track past multi-vendor transactions, itemized hardware shipments, and GST tax invoices.
           </p>
         </div>
         <Link
           to="/products"
-          className="px-4 py-2 bg-blue-600 hover:bg-blue-700 text-white rounded-lg text-xs font-bold transition-colors shadow-xs"
+          className="px-4 py-2 bg-indigo-600 hover:bg-indigo-700 text-white rounded-xl text-xs font-semibold transition-colors shadow-xs"
         >
-          + Continue Shopping
+          + Continue Hardware Shopping
         </Link>
       </div>
 
       {error ? (
-        <div className="bg-rose-50 border border-rose-200 text-rose-700 p-6 rounded-2xl text-center shadow-2xs">
+        <div className="bg-rose-50 dark:bg-rose-950/40 border border-rose-200 dark:border-rose-900 text-rose-700 dark:text-rose-300 p-6 rounded-2xl text-center">
+          <AlertCircle className="w-8 h-8 text-rose-500 mx-auto mb-2" />
           <p className="text-sm font-bold mb-1">Error Loading Orders</p>
           <p className="text-xs mb-4">{error}</p>
           <Button onClick={fetchOrders} size="sm" variant="danger">
@@ -92,137 +105,123 @@ export const OrderHistoryPage: React.FC = () => {
         </div>
       ) : orders.length === 0 ? (
         <EmptyState
-          icon="🧾"
+          icon={<Package className="w-7 h-7" />}
           title="No procurement orders found"
-          description="You have not placed any orders yet. Discover our verified sensors, optical barcode scanners, and POS hardware."
-          actionLabel="Browse Products"
+          description="You have not placed any hardware orders yet. Discover our verified 2D scanners, RFID readers, and POS workstations."
+          actionLabel="Browse Hardware Catalog"
           onAction={() => window.location.assign('/products')}
         />
       ) : (
         <div className="space-y-4">
           {orders.map((order) => {
             const isExpanded = expandedOrderId === order.id;
-            const formattedTotal =
-              typeof order.total_amount === 'number'
-                ? order.total_amount.toLocaleString('en-IN', { minimumFractionDigits: 2, maximumFractionDigits: 2 })
-                : parseFloat(order.total_amount).toLocaleString('en-IN', { minimumFractionDigits: 2, maximumFractionDigits: 2 });
-
-            const isPending = order.status === 'PENDING';
 
             return (
               <div
                 key={order.id}
-                className="bg-white rounded-2xl border border-slate-200/90 shadow-2xs overflow-hidden transition-all duration-150 hover:border-slate-300"
+                className="bg-white dark:bg-slate-900 rounded-2xl border border-slate-200/80 dark:border-slate-800 overflow-hidden shadow-xs hover:shadow-md transition-shadow"
               >
-                {/* Order Summary Header Bar */}
+                {/* Accordion Summary Header */}
                 <div
                   onClick={() => toggleExpand(order.id)}
-                  className="p-5 flex flex-col sm:flex-row justify-between items-start sm:items-center gap-4 cursor-pointer hover:bg-slate-50/50 transition-colors"
+                  className="p-5 flex flex-col md:flex-row md:items-center justify-between gap-4 cursor-pointer hover:bg-slate-50/50 dark:hover:bg-slate-850/50 transition-colors"
                 >
-                  <div className="space-y-1">
-                    <div className="flex items-center space-x-3">
-                      <span className="font-mono text-xs font-bold text-slate-900 bg-slate-100 px-2 py-0.5 rounded">
-                        #{order.id.slice(0, 8)}
-                      </span>
-                      <StatusBadge status={order.status} />
+                  <div className="flex items-center gap-3">
+                    <div className="w-10 h-10 rounded-xl bg-indigo-50 dark:bg-indigo-950/60 text-indigo-600 flex items-center justify-center shrink-0">
+                      <Package className="w-5 h-5" />
                     </div>
-                    <p className="text-xs text-slate-400">
-                      Placed on {new Date(order.created_at).toLocaleString('en-IN')} •{' '}
-                      <span className="text-slate-600 font-semibold">
-                        {order.items.length} {order.items.length === 1 ? 'item' : 'items'}
-                      </span>
-                    </p>
+                    <div>
+                      <div className="flex items-center gap-2">
+                        <span className="font-mono text-xs font-bold text-slate-900 dark:text-white">
+                          #{order.id.substring(0, 12)}
+                        </span>
+                        <StatusBadge status={order.status} size="sm" />
+                      </div>
+                      <p className="text-[11px] text-slate-400 mt-0.5 flex items-center gap-1.5">
+                        <Calendar className="w-3 h-3" />
+                        <span>Placed on {formatDateTime(order.created_at)}</span>
+                      </p>
+                    </div>
                   </div>
 
-                  <div className="flex items-center space-x-5 self-end sm:self-auto">
-                    <div className="text-right">
-                      <span className="text-[10px] uppercase font-bold text-slate-400 block tracking-wider">
-                        Order Total
+                  <div className="flex items-center justify-between md:justify-end gap-6">
+                    <div className="text-left md:text-right">
+                      <div className="text-sm font-extrabold font-mono text-slate-900 dark:text-white">
+                        {formatINR(order.total_amount)}
+                      </div>
+                      <span className="text-[10px] text-slate-400">
+                        {order.items?.length || 0} hardware items
                       </span>
-                      <span className="text-base font-black text-slate-900">₹{formattedTotal}</span>
                     </div>
 
-                    {isPending && (
-                      <Button
-                        size="xs"
-                        variant="outline"
-                        isLoading={cancellingId === order.id}
-                        onClick={(e) => handleCancelOrder(order.id, e)}
-                        className="text-rose-600 border-rose-200 hover:bg-rose-50"
-                      >
-                        Cancel Order
-                      </Button>
-                    )}
-
-                    <button
-                      type="button"
-                      className="text-slate-400 hover:text-slate-600 text-xs font-bold p-1 rounded-md hover:bg-slate-100"
-                      aria-label="Expand order details"
-                    >
-                      {isExpanded ? '▲' : '▼'}
-                    </button>
+                    <ChevronDown
+                      className={`w-4 h-4 text-slate-400 transition-transform ${
+                        isExpanded ? 'rotate-180' : ''
+                      }`}
+                    />
                   </div>
                 </div>
 
-                {/* Expanded Line Items */}
+                {/* Expanded Item Details */}
                 {isExpanded && (
-                  <div className="border-t border-slate-100 bg-slate-50/40 p-5 sm:p-6 space-y-4">
-                    <div className="flex items-center justify-between">
-                      <h3 className="text-xs font-bold text-slate-600 uppercase tracking-wider">
-                        Purchased Line Items
-                      </h3>
-                      <span className="text-[11px] text-slate-400">
-                        Order ID: <span className="font-mono text-slate-600 select-all">{order.id}</span>
-                      </span>
+                  <div className="px-5 pb-5 pt-2 border-t border-slate-100 dark:border-slate-800 space-y-4 animate-fade-in">
+                    <div className="divide-y divide-slate-100 dark:divide-slate-800">
+                      {order.items?.map((item) => (
+                        <div
+                          key={item.id}
+                          className="py-3 flex items-center justify-between gap-4 text-xs"
+                        >
+                          <div className="flex items-center gap-3 min-w-0">
+                            <div className="w-10 h-10 rounded-lg bg-slate-50 dark:bg-slate-800 shrink-0 overflow-hidden">
+                              <ProductImage
+                                product={{
+                                  id: item.product_id,
+                                  title: item.product_title || 'Hardware Item',
+                                }}
+                                fit="contain"
+                                aspectRatio="square"
+                              />
+                            </div>
+                            <div className="min-w-0">
+                              <h4 className="font-semibold text-slate-900 dark:text-white truncate">
+                                {item.product_title || `Hardware Item (${item.product_id})`}
+                              </h4>
+                              <p className="text-[10px] text-slate-400 font-mono">
+                                {item.store_name ? `${item.store_name} • ` : ''}{item.quantity} unit(s) @ {formatINR(item.unit_price)}
+                              </p>
+                            </div>
+                          </div>
+
+                          <span className="font-mono font-bold text-slate-900 dark:text-white shrink-0">
+                            {formatINR(item.subtotal || Number(item.unit_price) * item.quantity)}
+                          </span>
+                        </div>
+                      ))}
                     </div>
 
-                    <div className="overflow-x-auto">
-                      <table className="w-full text-left text-xs">
-                        <thead className="text-slate-400 border-b border-slate-200/80 pb-2">
-                          <tr>
-                            <th className="pb-2 font-semibold">Product</th>
-                            <th className="pb-2 font-semibold">Supplier Store</th>
-                            <th className="pb-2 font-semibold text-right">Unit Price</th>
-                            <th className="pb-2 font-semibold text-center">Qty</th>
-                            <th className="pb-2 font-semibold text-right">Subtotal</th>
-                          </tr>
-                        </thead>
-                        <tbody className="divide-y divide-slate-100">
-                          {order.items.map((item) => {
-                            const unitPrice =
-                              typeof item.unit_price === 'number'
-                                ? item.unit_price.toFixed(2)
-                                : parseFloat(item.unit_price).toFixed(2);
-                            const lineSubtotal =
-                              typeof item.subtotal === 'number'
-                                ? item.subtotal.toFixed(2)
-                                : parseFloat(item.subtotal).toFixed(2);
+                    {/* Bottom Actions */}
+                    <div className="pt-3 border-t border-slate-100 dark:border-slate-800 flex flex-wrap justify-between items-center gap-3">
+                      <div className="flex items-center gap-2">
+                        <Button
+                          size="xs"
+                          variant="outline"
+                          onClick={() => toast.info('Simulated GST Tax Invoice PDF downloaded.')}
+                          leftIcon={<Download className="w-3.5 h-3.5" />}
+                        >
+                          GST Invoice (PDF)
+                        </Button>
+                      </div>
 
-                            return (
-                              <tr key={item.id} className="text-slate-700 hover:bg-white/80 transition-colors">
-                                <td className="py-3 flex items-center gap-3">
-                                  <div className="w-10 h-10 bg-white rounded-lg border border-slate-200/80 p-1 shrink-0 overflow-hidden">
-                                    <ProductImage
-                                      product={{ id: item.product_id, title: item.product_title || '' }}
-                                      aspectRatio="square"
-                                      fit="contain"
-                                    />
-                                  </div>
-                                  <span className="font-bold text-slate-900 leading-tight">
-                                    {item.product_title || `Hardware (${item.product_id.slice(0, 8)})`}
-                                  </span>
-                                </td>
-                                <td className="py-3 text-slate-500 font-medium">
-                                  {item.store_name || 'Marketplace Vendor'}
-                                </td>
-                                <td className="py-3 text-right text-slate-800">₹{unitPrice}</td>
-                                <td className="py-3 text-center font-bold text-slate-900">{item.quantity}</td>
-                                <td className="py-3 font-bold text-slate-900 text-right">₹{lineSubtotal}</td>
-                              </tr>
-                            );
-                          })}
-                        </tbody>
-                      </table>
+                      {order.status === 'PENDING' && (
+                        <Button
+                          size="xs"
+                          variant="danger"
+                          onClick={(e) => handleCancelOrder(order.id, e)}
+                          isLoading={cancellingId === order.id}
+                        >
+                          Cancel Order & Restore Stock
+                        </Button>
+                      )}
                     </div>
                   </div>
                 )}

@@ -48,10 +48,12 @@ def api_get_customer_analytics_summary(
     "/rfm",
     response_model=CustomerRFMListResponse,
     summary="Customer RFM Table (Admin only)",
-    description="Paginated list of customer Recency, Frequency, Monetary, and AOV scores."
+    description="Paginated list of customer Recency, Frequency, Monetary, and AOV scores with segment assignment and optional filtering."
 )
 def api_get_customer_rfm_list(
     observation_window_days: int = Query(365, ge=1, le=730, description="Evaluation observation window in days"),
+    segment: Optional[str] = Query(None, description="Optional segment label filter"),
+    search: Optional[str] = Query(None, description="Optional customer ID substring filter"),
     page: int = Query(1, ge=1, description="Page number"),
     page_size: int = Query(20, ge=1, le=100, description="Items per page"),
     admin_user: User = Depends(require_admin),
@@ -61,7 +63,9 @@ def api_get_customer_rfm_list(
         db=db,
         observation_window_days=observation_window_days,
         page=page,
-        page_size=page_size
+        page_size=page_size,
+        segment=segment,
+        search=search,
     )
 
 

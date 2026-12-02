@@ -58,6 +58,10 @@ dist-ssr/
 .coverage
 htmlcov/
 
+# MLflow local tracking
+mlruns/
+mlartifacts/
+
 
 # Personal project notes — keep local, do not push
 /Shopsense.txt

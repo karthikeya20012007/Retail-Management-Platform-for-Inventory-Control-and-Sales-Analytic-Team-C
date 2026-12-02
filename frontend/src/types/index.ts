@@ -215,7 +215,8 @@ export type StockMovementType =
   | 'CANCELLATION_RESTOCK'
   | 'PURCHASE_RESTOCK'
   | 'MANUAL_ADJUSTMENT'
-  | 'WAREHOUSE_TRANSFER';
+  | 'WAREHOUSE_TRANSFER'
+  | 'SHRINKAGE';
 
 export interface InventorySummary {
   total_products: number;
@@ -316,6 +317,8 @@ export interface ProductDemandForecast {
   forecast_horizon_days: number;
   historical_window_days: number;
   daily_forecasts: ForecastDataPoint[];
+  historical_points?: ForecastDataPoint[];
+  forecast_interval?: string;
   total_predicted_demand: number;
   average_daily_demand: number;
   historical_daily_avg: number;
@@ -324,6 +327,34 @@ export interface ProductDemandForecast {
   evaluation_accuracy?: number | null;
   status: string;
   notes: string;
+}
+
+export interface InventoryProductStatusItem {
+  product_id: string;
+  title: string;
+  sku?: string | null;
+  category?: string | null;
+  vendor_id: string;
+  store_name?: string | null;
+  current_stock: number;
+  reorder_level: number;
+  safety_stock: number;
+  lead_time_days: number;
+  cost_price?: string | number | null;
+  price: string | number;
+  stock_status: 'OUT_OF_STOCK' | 'LOW_STOCK' | 'HEALTHY';
+  recommended_replenishment?: number;
+}
+
+export interface InventoryCatalogStatusResponse {
+  items: InventoryProductStatusItem[];
+  total: number;
+  page: number;
+  page_size: number;
+  total_pages: number;
+  out_of_stock_count: number;
+  low_stock_count: number;
+  healthy_stock_count: number;
 }
 
 // ============================================================================
@@ -448,4 +479,223 @@ export interface RecommendationEvaluation {
   methodology: string;
   target_relevance_analysis: string;
 }
+
+export interface SampleCustomerProfile {
+  customer_id: string;
+  user_name?: string | null;
+  email?: string | null;
+  orders_count: number;
+  top_category?: string | null;
+  is_cold_start: boolean;
+}
+
+export interface RecommendationShowcaseResponse {
+  scenario: string;
+  active_customer?: SampleCustomerProfile | null;
+  reference_product?: RecommendedProductItem | null;
+  sample_customers: SampleCustomerProfile[];
+  recommendations: ProductRecommendationsResponse;
+}
+
+// ============================================================================
+// Milestone 3 Phase 2 — Advanced Revenue & Benchmarking Types
+// ============================================================================
+
+export interface RevenueSummaryMetrics {
+  gross_revenue: string | number;
+  net_revenue: string | number;
+  order_count: number;
+  units_sold: number;
+  average_order_value: string | number;
+}
+
+export interface AdvancedRevenueTrendPoint {
+  period: string;
+  gross_revenue: string | number;
+  net_revenue: string | number;
+  order_count: number;
+  units_sold: number;
+  average_order_value: string | number;
+}
+
+export interface GrowthMetrics {
+  mom_growth?: string | number | null;
+  yoy_growth?: string | number | null;
+}
+
+export interface CategoryRevenueShareItem {
+  category: string;
+  revenue: string | number;
+  units_sold: number;
+  revenue_share: string | number;
+}
+
+export interface AdvancedRevenueAnalyticsResponse {
+  summary: RevenueSummaryMetrics;
+  trend: AdvancedRevenueTrendPoint[];
+  growth: GrowthMetrics;
+  category_share: CategoryRevenueShareItem[];
+  period: 'day' | 'week' | 'month';
+  start_date: string;
+  end_date: string;
+}
+
+export interface CategoryBenchmarkItem {
+  category: string;
+  vendor_category_revenue: string | number;
+  category_total_revenue: string | number;
+  vendor_category_share: string | number;
+  vendor_category_rank: number;
+  category_vendor_count: number;
+}
+
+export interface VendorBenchmarkItem {
+  vendor_id: string;
+  store_name: string;
+  vendor_revenue: string | number;
+  marketplace_revenue: string | number;
+  vendor_revenue_share: string | number;
+  vendor_order_count: number;
+  marketplace_order_count: number;
+  vendor_average_order_value: string | number;
+  marketplace_average_order_value: string | number;
+  vendor_units_sold: number;
+  marketplace_units_sold: number;
+  vendor_product_count: number;
+  vendor_rank: number;
+  vendor_percentile: string | number;
+  category_benchmarks: CategoryBenchmarkItem[];
+}
+
+export interface MarketplaceBenchmarkSummary {
+  total_revenue: string | number;
+  total_order_count: number;
+  total_units_sold: number;
+  average_order_value: string | number;
+  active_vendors_count: number;
+  total_products_count: number;
+}
+
+export interface AdminMarketplaceBenchmarkResponse {
+  marketplace_summary: MarketplaceBenchmarkSummary;
+  vendor_benchmarks: VendorBenchmarkItem[];
+  start_date?: string | null;
+  end_date?: string | null;
+}
+
+export interface VendorBenchmarkResponse {
+  vendor: VendorBenchmarkItem;
+  marketplace_summary: MarketplaceBenchmarkSummary;
+  start_date?: string | null;
+  end_date?: string | null;
+}
+
+// ============================================================================
+// Milestone 3 Phase 4 — Workflow Scheduler & Execution Ledger Types
+// ============================================================================
+
+export interface WorkflowJobInfo {
+  job_id: string;
+  name: string;
+  workflow_name: string;
+  trigger: string;
+  next_run_time?: string | null;
+}
+
+export interface WorkflowSchedulerStatusResponse {
+  scheduler_enabled: boolean;
+  scheduler_running: boolean;
+  timezone: string;
+  registered_jobs_count: number;
+  registered_jobs: WorkflowJobInfo[];
+  currently_running_workflows: string[];
+}
+
+export interface WorkflowExecutionRecord {
+  execution_id: string;
+  workflow_name: string;
+  status: 'PENDING' | 'RUNNING' | 'SUCCESS' | 'FAILED' | 'SKIPPED';
+  trigger_type: 'SCHEDULED' | 'MANUAL';
+  attempt: number;
+  started_at: string;
+  completed_at?: string | null;
+  duration_ms?: number | null;
+  error_message?: string | null;
+  result_summary?: Record<string, any> | null;
+}
+
+export interface WorkflowHistoryResponse {
+  total_records: number;
+  page: number;
+  page_size: number;
+  total_pages: number;
+  items: WorkflowExecutionRecord[];
+}
+
+// ============================================================================
+// Milestone 3 Phase 5 — Reporting & Downloadable Analytics Types
+// ============================================================================
+
+export type ReportFormat = 'csv' | 'xlsx' | 'pdf';
+
+export interface ReportExportRequest {
+  format: ReportFormat;
+  period?: 'day' | 'week' | 'month';
+  start_date?: string;
+  end_date?: string;
+  vendor_id?: string;
+  product_id?: string;
+}
+
+// ============================================================================
+// Milestone 3 Phase 6 — MLflow Status & BI Navigation Types
+// ============================================================================
+
+export interface MLflowExperimentItem {
+  name: string;
+  experiment_id: string;
+}
+
+export interface MLflowRegisteredModelItem {
+  model_name: string;
+  version_count: number;
+  versions: Array<{
+    version: string;
+    stage?: string;
+    run_id?: string;
+    creation_timestamp?: number;
+  }>;
+}
+
+export interface MLflowStatusResponse {
+  is_available: boolean;
+  tracking_uri: string;
+  experiment_prefix: string;
+  experiments_count: number;
+  experiments: MLflowExperimentItem[];
+  registered_models: MLflowRegisteredModelItem[];
+}
+
+export interface StorefrontCategoryCount {
+  category: string;
+  product_count: number;
+}
+
+export interface StorefrontVendorHighlight {
+  vendor_id: string;
+  store_name: string;
+  primary_category?: string | null;
+  published_product_count: number;
+}
+
+export interface StorefrontSummaryResponse {
+  published_products_count: number;
+  approved_vendors_count: number;
+  category_counts: StorefrontCategoryCount[];
+  featured_vendors: StorefrontVendorHighlight[];
+}
+
+
+
+
 

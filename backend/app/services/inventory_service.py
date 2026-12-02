@@ -1,3 +1,4 @@
+import logging
 import math
 import uuid
 from datetime import datetime, date, timedelta, timezone
@@ -7,7 +8,10 @@ from fastapi import HTTPException, status
 from sqlalchemy import func, select, update
 from sqlalchemy.orm import Session, joinedload
 
+logger = logging.getLogger(__name__)
+
 from backend.app.models.enums import OrderStatus, REVENUE_RECOGNIZED_ORDER_STATUSES, StockMovementType
+from backend.app.models.category import Category
 from backend.app.models.order import Order, OrderItem
 from backend.app.models.product import Product
 from backend.app.models.stock_movement import StockMovement
@@ -23,6 +27,8 @@ from backend.app.schemas.inventory import (
     StockMovementHistoryResponse,
     ForecastDataPoint,
     ProductDemandForecastResponse,
+    InventoryProductStatusItem,
+    InventoryCatalogStatusResponse,
 )
 
 
@@ -32,16 +38,21 @@ from backend.app.schemas.inventory import (
 
 def get_inventory_summary(
     db: Session,
-    vendor_id: Optional[uuid.UUID] = None
+    vendor_id: Optional[uuid.UUID] = None,
+    category: Optional[str] = None
 ) -> InventorySummaryResponse:
     """
     Computes inventory summary metrics including total active products,
     total stock units, valuation based on cost_price, and low/out-of-stock counts.
-    Scoped to vendor_id if provided; platform-wide if None.
+    Scoped to vendor_id and category if provided; platform-wide if None.
     """
     stmt = select(Product)
     if vendor_id:
         stmt = stmt.where(Product.vendor_id == vendor_id)
+    if category:
+        stmt = stmt.outerjoin(Category, Product.category_id == Category.id).where(
+            func.lower(func.coalesce(Category.name, Product.category)) == category.lower()
+        )
 
     products = db.execute(stmt).scalars().all()
 
@@ -637,12 +648,18 @@ def get_product_demand_forecast(
             for i in range(1, forecast_horizon_days + 1)
         ]
         total_pred = round(historical_daily_avg * forecast_horizon_days, 2)
+        hist_points = [
+            ForecastDataPoint(date=d.isoformat(), predicted_demand=round(val, 2))
+            for d, val in zip(sorted_dates, y_series)
+        ]
         return ProductDemandForecastResponse(
             product_id=product.id,
             product_title=product.title,
             forecast_horizon_days=forecast_horizon_days,
             historical_window_days=historical_window_days,
             daily_forecasts=daily_forecasts,
+            historical_points=hist_points,
+            forecast_interval="DAILY",
             total_predicted_demand=total_pred,
             average_daily_demand=historical_daily_avg,
             historical_daily_avg=historical_daily_avg,
@@ -708,12 +725,43 @@ def get_product_demand_forecast(
     total_predicted = round(sum(dp.predicted_demand for dp in daily_forecasts), 2)
     avg_predicted = round(total_predicted / float(forecast_horizon_days), 2)
 
+    # MLflow Tracking & Model Registry Integration (safe, non-blocking)
+    try:
+        from backend.app.services.mlflow_service import track_demand_forecasting_run
+        track_demand_forecasting_run(
+            product_id=product.id,
+            product_title=product.title,
+            alpha=alpha,
+            forecast_horizon_days=forecast_horizon_days,
+            historical_window_days=historical_window_days,
+            train_ratio=0.8,
+            wmape=eval_wmape,
+            accuracy=eval_accuracy,
+            n_train=len(train_y),
+            n_test=len(test_y),
+            historical_daily_avg=historical_daily_avg,
+            total_predicted=total_predicted,
+            avg_predicted=avg_predicted,
+            daily_forecasts=[{"date": dp.date, "predicted_demand": dp.predicted_demand} for dp in daily_forecasts],
+            status="SUCCESS",
+            sync=False,
+        )
+    except Exception as mlflow_err:
+        logger.warning(f"Demand forecasting MLflow tracking bypassed: {mlflow_err}")
+
+    hist_points = [
+        ForecastDataPoint(date=d.isoformat(), predicted_demand=round(val, 2))
+        for d, val in zip(sorted_dates, y_series)
+    ]
+
     return ProductDemandForecastResponse(
         product_id=product.id,
         product_title=product.title,
         forecast_horizon_days=forecast_horizon_days,
         historical_window_days=historical_window_days,
         daily_forecasts=daily_forecasts,
+        historical_points=hist_points,
+        forecast_interval="DAILY",
         total_predicted_demand=total_predicted,
         average_daily_demand=avg_predicted,
         historical_daily_avg=historical_daily_avg,
@@ -885,3 +933,122 @@ def adjust_stock_manual(
                             detail=str(exc))
     db.refresh(movement)
     return movement
+
+
+# ============================================================================
+# 9. Catalog Inventory Status (Total, Out-of-Stock, Low-Stock, Healthy)
+# ============================================================================
+
+def get_inventory_catalog_status(
+    db: Session,
+    vendor_id: Optional[uuid.UUID] = None,
+    category: Optional[str] = None,
+    status_filter: Optional[str] = None,
+    search: Optional[str] = None,
+    page: int = 1,
+    page_size: int = 20,
+) -> InventoryCatalogStatusResponse:
+    """
+    Returns inventory catalog items classified into OUT_OF_STOCK, LOW_STOCK, and HEALTHY,
+    with counts across all categories and pagination support.
+    """
+    if page < 1:
+        page = 1
+    if page_size < 1:
+        page_size = 20
+    if page_size > 100:
+        page_size = 100
+
+    stmt = select(Product).options(
+        joinedload(Product.vendor),
+        joinedload(Product.category_rel)
+    )
+    if vendor_id:
+        stmt = stmt.where(Product.vendor_id == vendor_id)
+    if category:
+        stmt = stmt.outerjoin(Category, Product.category_id == Category.id).where(
+            func.lower(func.coalesce(Category.name, Product.category)) == category.lower()
+        )
+
+    products = db.execute(stmt).scalars().unique().all()
+
+    # Pre-classify and compute platform/vendor counts
+    out_of_stock_count = 0
+    low_stock_count = 0
+    healthy_stock_count = 0
+
+    classified: List[Tuple[Product, str]] = []
+    for p in products:
+        if p.stock_quantity == 0:
+            stock_stat = "OUT_OF_STOCK"
+            out_of_stock_count += 1
+        elif p.stock_quantity <= p.reorder_level:
+            stock_stat = "LOW_STOCK"
+            low_stock_count += 1
+        else:
+            stock_stat = "HEALTHY"
+            healthy_stock_count += 1
+        classified.append((p, stock_stat))
+
+    # Apply filter if provided
+    filtered = classified
+    if status_filter:
+        s_filter = status_filter.upper().strip().replace("-", "_").replace(" ", "_")
+        if s_filter in ("OUT_OF_STOCK", "LOW_STOCK", "HEALTHY"):
+            filtered = [item for item in filtered if item[1] == s_filter]
+
+    # Apply search if provided
+    if search:
+        s = search.lower().strip()
+        filtered = [
+            item for item in filtered
+            if s in item[0].title.lower() or (item[0].sku and s in item[0].sku.lower())
+        ]
+
+    # Sort: OUT_OF_STOCK first, then LOW_STOCK, then stock ASC
+    def sort_key(item):
+        p, st = item
+        priority = 0 if st == "OUT_OF_STOCK" else (1 if st == "LOW_STOCK" else 2)
+        return (priority, p.stock_quantity, p.title)
+
+    filtered.sort(key=sort_key)
+
+    total = len(filtered)
+    total_pages = math.ceil(total / page_size) if total > 0 else 1
+    start_idx = (page - 1) * page_size
+    page_items = filtered[start_idx:start_idx + page_size]
+
+    items = []
+    for p, st in page_items:
+        store = p.vendor.store_name if p.vendor else None
+        cat = p.category_rel.name if p.category_rel else p.category
+        replenishment_qty = max(0, (p.reorder_level + p.safety_stock) - p.stock_quantity)
+        items.append(
+            InventoryProductStatusItem(
+                product_id=p.id,
+                title=p.title,
+                sku=p.sku,
+                category=cat,
+                vendor_id=p.vendor_id,
+                store_name=store,
+                current_stock=p.stock_quantity,
+                reorder_level=p.reorder_level,
+                safety_stock=p.safety_stock,
+                lead_time_days=p.lead_time_days,
+                cost_price=p.cost_price,
+                price=p.price,
+                stock_status=st,
+                recommended_replenishment=replenishment_qty,
+            )
+        )
+
+    return InventoryCatalogStatusResponse(
+        items=items,
+        total=total,
+        page=page,
+        page_size=page_size,
+        total_pages=total_pages,
+        out_of_stock_count=out_of_stock_count,
+        low_stock_count=low_stock_count,
+        healthy_stock_count=healthy_stock_count,
+    )

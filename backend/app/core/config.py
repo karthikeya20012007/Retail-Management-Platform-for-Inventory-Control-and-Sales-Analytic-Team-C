@@ -40,6 +40,17 @@ class Settings(BaseSettings):
     INITIAL_ADMIN_PASSWORD: str = "AdminSecure123!"
     INITIAL_ADMIN_NAME: str = "Platform Administrator"
 
+    # MLflow Tracking & Model Registry
+    MLFLOW_TRACKING_URI: str = "file:./mlruns"
+    MLFLOW_EXPERIMENT_PREFIX: str = "shopsense"
+
+    # Automated Workflow Scheduler
+    SCHEDULER_ENABLED: bool = True
+    SCHEDULER_TIMEZONE: str = "UTC"
+    SCHEDULER_MAX_RETRIES: int = 3
+    SCHEDULER_RETRY_DELAY_SECONDS: float = 1.0
+    SCHEDULER_EXECUTION_LEDGER_PATH: str = "sqlite:///./workflow_ledger.db"
+
     model_config = SettingsConfigDict(
         env_file=os.path.join(os.path.dirname(os.path.dirname(os.path.dirname(os.path.dirname(__file__)))), ".env"),
         env_file_encoding="utf-8",

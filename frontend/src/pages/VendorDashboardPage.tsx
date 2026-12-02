@@ -20,14 +20,17 @@ import type {
 import { StatusBadge } from '../components/StatusBadge';
 import { InventoryDashboardView } from '../components/InventoryDashboardView';
 import { ProductImage } from '../components/ProductImage';
+import { MarketplaceBenchmarkView } from '../components/MarketplaceBenchmarkView';
 import { Card, CardContent } from '../components/ui/Card';
 import { Button } from '../components/ui/Button';
 import { Badge } from '../components/ui/Badge';
 import { Input } from '../components/ui/Input';
 import { Modal } from '../components/ui/Modal';
 import { EmptyState } from '../components/ui/EmptyState';
+import { formatINR, formatCompactINR } from '../utils/formatters';
+import { transformSimpleRevenueTrendData } from '../utils/chartTransformers';
 
-type VendorTab = 'analytics' | 'inventory' | 'products' | 'orders' | 'profile';
+type VendorTab = 'analytics' | 'benchmarks' | 'inventory' | 'products' | 'orders' | 'profile';
 
 export const VendorDashboardPage: React.FC = () => {
   const [activeTab, setActiveTab] = useState<VendorTab>('analytics');
@@ -41,8 +44,9 @@ export const VendorDashboardPage: React.FC = () => {
   const [metrics, setMetrics] = useState<VendorOverviewMetrics | null>(null);
   const [revenueTrend, setRevenueTrend] = useState<VendorRevenueTrendPoint[]>([]);
   const [productPerformance, setProductPerformance] = useState<ProductPerformanceItem[]>([]);
-  const [dateRangeDays, setDateRangeDays] = useState<number>(30);
+  const [dateRangeDays, setDateRangeDays] = useState<number>(365);
   const [analyticsLoading, setAnalyticsLoading] = useState(false);
+  const [analyticsError, setAnalyticsError] = useState<string | null>(null);
 
   // Products State
   const [products, setProducts] = useState<Product[]>([]);
@@ -114,6 +118,7 @@ export const VendorDashboardPage: React.FC = () => {
   const loadAnalytics = async () => {
     try {
       setAnalyticsLoading(true);
+      setAnalyticsError(null);
       const endDate = new Date().toISOString().split('T')[0];
       const startDateObj = new Date();
       startDateObj.setDate(startDateObj.getDate() - dateRangeDays);
@@ -128,8 +133,10 @@ export const VendorDashboardPage: React.FC = () => {
 
       setRevenueTrend(trendRes.data);
       setProductPerformance(perfRes.data);
-    } catch {
-      // Ignore
+    } catch (err: any) {
+      setRevenueTrend([]);
+      setProductPerformance([]);
+      setAnalyticsError(err.response?.data?.detail || 'Failed to load store analytics from backend.');
     } finally {
       setAnalyticsLoading(false);
     }
@@ -276,8 +283,12 @@ export const VendorDashboardPage: React.FC = () => {
   const formatPrice = (val: string | number | undefined | null) => {
     if (val === undefined || val === null) return '0.00';
     const num = typeof val === 'number' ? val : parseFloat(String(val));
-    return isNaN(num) ? '0.00' : num.toFixed(2);
+    return isNaN(num)
+      ? '0.00'
+      : num.toLocaleString('en-IN', { minimumFractionDigits: 2, maximumFractionDigits: 2 });
   };
+
+  const chartTrendData = transformSimpleRevenueTrendData(revenueTrend);
 
   const filteredProducts = products.filter(
     (p) =>
@@ -372,6 +383,18 @@ export const VendorDashboardPage: React.FC = () => {
           </button>
 
           <button
+            onClick={() => setActiveTab('benchmarks')}
+            className={`px-4 py-2 rounded-xl font-bold transition-all shrink-0 flex items-center gap-2 ${
+              activeTab === 'benchmarks'
+                ? 'bg-slate-900 text-white shadow-xs'
+                : 'text-slate-600 hover:bg-slate-200/70'
+            }`}
+          >
+            <span>📈</span>
+            <span>Marketplace Benchmarks</span>
+          </button>
+
+          <button
             onClick={() => setActiveTab('inventory')}
             className={`px-4 py-2 rounded-xl font-bold transition-all shrink-0 flex items-center gap-2 ${
               activeTab === 'inventory'
@@ -448,6 +471,15 @@ export const VendorDashboardPage: React.FC = () => {
       {/* ========================================================================= */}
       {activeTab === 'analytics' && (
         <div className="space-y-6">
+          {analyticsError && (
+            <div className="p-4 bg-rose-50 border border-rose-200 text-rose-700 text-xs rounded-xl flex justify-between items-center">
+              <span>{analyticsError}</span>
+              <Button variant="outline" size="xs" onClick={loadAnalytics}>
+                Retry
+              </Button>
+            </div>
+          )}
+
           {/* KPI Summary Cards */}
           <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4">
             <Card className="border-slate-200/80 shadow-xs">
@@ -523,7 +555,7 @@ export const VendorDashboardPage: React.FC = () => {
                 </div>
 
                 <div className="flex items-center gap-1 border border-slate-200 rounded-lg p-0.5 bg-slate-50 text-xs">
-                  {[7, 30, 90].map((days) => (
+                  {[7, 30, 90, 365].map((days) => (
                     <button
                       key={days}
                       onClick={() => setDateRangeDays(days)}
@@ -544,14 +576,18 @@ export const VendorDashboardPage: React.FC = () => {
                   <div className="h-full flex items-center justify-center">
                     <div className="w-6 h-6 border-2 border-sky-600 border-t-transparent rounded-full animate-spin" />
                   </div>
-                ) : revenueTrend.length === 0 ? (
+                ) : analyticsError ? (
+                  <div className="h-full flex flex-col items-center justify-center text-rose-600 text-xs font-medium">
+                    <span>{analyticsError}</span>
+                  </div>
+                ) : chartTrendData.length === 0 ? (
                   <div className="h-full flex flex-col items-center justify-center text-slate-400 text-xs">
                     <span className="text-2xl mb-1">📉</span>
-                    <span>No completed sales transactions in this period</span>
+                    <span>No data available for the selected filters.</span>
                   </div>
                 ) : (
                   <ResponsiveContainer width="100%" height="100%">
-                    <AreaChart data={revenueTrend}>
+                    <AreaChart data={chartTrendData}>
                       <defs>
                         <linearGradient id="vendorRevGrad" x1="0" y1="0" x2="0" y2="1">
                           <stop offset="5%" stopColor="#0284c7" stopOpacity={0.3} />
@@ -562,10 +598,10 @@ export const VendorDashboardPage: React.FC = () => {
                       <XAxis dataKey="date" tick={{ fontSize: 11, fill: '#64748b' }} />
                       <YAxis
                         tick={{ fontSize: 11, fill: '#64748b' }}
-                        tickFormatter={(val) => `₹${val}`}
+                        tickFormatter={(val) => formatCompactINR(val)}
                       />
                       <Tooltip
-                        formatter={(value: any) => [`₹${formatPrice(value)}`, 'Revenue']}
+                        formatter={(value: any) => [formatINR(value), 'Revenue']}
                         labelFormatter={(label) => `Date: ${label}`}
                         contentStyle={{
                           backgroundColor: '#0f172a',
@@ -643,6 +679,13 @@ export const VendorDashboardPage: React.FC = () => {
             </CardContent>
           </Card>
         </div>
+      )}
+
+      {/* ========================================================================= */}
+      {/* TAB: Marketplace Benchmarks */}
+      {/* ========================================================================= */}
+      {activeTab === 'benchmarks' && (
+        <MarketplaceBenchmarkView isAdmin={false} />
       )}
 
       {/* ========================================================================= */}

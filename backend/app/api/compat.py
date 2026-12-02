@@ -17,8 +17,11 @@ from backend.app.api.v1.products import router as products_router
 from backend.app.api.v1.admin import router as admin_router
 from backend.app.api.v1.customers import router as customers_router
 from backend.app.api.v1.analytics import router as analytics_router
+from backend.app.api.v1.benchmarking import router as benchmarking_router
 from backend.app.api.v1.customer_analytics import router as customer_analytics_router
 from backend.app.api.v1.recommendations import router as recommendations_router
+from backend.app.api.v1.workflows import router as workflows_router
+from backend.app.api.v1.reports import router as reports_router
 
 # Include all routers – they retain their own prefixes
 router.include_router(auth_router)
@@ -29,5 +32,8 @@ router.include_router(products_router)
 router.include_router(admin_router)
 router.include_router(customers_router)
 router.include_router(analytics_router)
+router.include_router(benchmarking_router)
 router.include_router(customer_analytics_router)
 router.include_router(recommendations_router)
+router.include_router(workflows_router)
+router.include_router(reports_router)

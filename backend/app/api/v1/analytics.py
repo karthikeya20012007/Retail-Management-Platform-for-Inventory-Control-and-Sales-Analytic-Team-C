@@ -1,7 +1,7 @@
 import uuid
 from datetime import date
 from typing import List, Optional
-from fastapi import APIRouter, Depends, Query
+from fastapi import APIRouter, Depends, Query, HTTPException
 from sqlalchemy.orm import Session
 
 from backend.app.core.database import get_db
@@ -16,6 +16,7 @@ from backend.app.schemas.analytics import (
     AdminProductsAnalyticsResponse,
     VendorOverviewMetrics,
     VendorRevenueTrendPoint,
+    AdvancedRevenueAnalyticsResponse,
 )
 from backend.app.services.analytics_service import (
     get_admin_overview_metrics,
@@ -25,6 +26,7 @@ from backend.app.services.analytics_service import (
     get_vendor_overview_metrics,
     get_vendor_revenue_trend,
     get_vendor_product_performance,
+    get_advanced_revenue_analysis,
 )
 
 router = APIRouter(prefix="/analytics", tags=["Sales Analytics & Reporting"])
@@ -138,3 +140,67 @@ def api_get_vendor_product_performance(
     db: Session = Depends(get_db)
 ):
     return get_vendor_product_performance(db=db, vendor_id=vendor.id)
+
+
+# ============================================================================
+# Advanced Revenue Endpoints
+# ============================================================================
+
+@router.get(
+    "/admin/revenue/advanced",
+    response_model=AdvancedRevenueAnalyticsResponse,
+    summary="Advanced Revenue Analytics (Admin only)",
+    description="Comprehensive multi-period revenue, AOV, MoM/YoY growth, and category share analytics."
+)
+def api_get_admin_revenue_advanced(
+    period: str = Query("day", pattern="^(day|week|month)$", description="Aggregation bucket: day, week, month"),
+    start_date: Optional[date] = Query(None, description="Start date (YYYY-MM-DD)"),
+    end_date: Optional[date] = Query(None, description="End date (YYYY-MM-DD)"),
+    vendor_id: Optional[uuid.UUID] = Query(None, description="Filter analytics by specific vendor UUID"),
+    category: Optional[str] = Query(None, description="Filter analytics by product category"),
+    product_id: Optional[uuid.UUID] = Query(None, description="Filter analytics by specific product UUID"),
+    admin_user: User = Depends(require_admin),
+    db: Session = Depends(get_db)
+):
+    try:
+        return get_advanced_revenue_analysis(
+            db=db,
+            period=period,
+            start_date=start_date,
+            end_date=end_date,
+            vendor_id=vendor_id,
+            category=category,
+            product_id=product_id,
+        )
+    except ValueError as e:
+        raise HTTPException(status_code=400, detail=str(e))
+
+
+@router.get(
+    "/vendor/revenue/advanced",
+    response_model=AdvancedRevenueAnalyticsResponse,
+    summary="Advanced Vendor Revenue Analytics (Approved Vendor only)",
+    description="Comprehensive vendor-scoped revenue, AOV, MoM/YoY growth, and category share analytics."
+)
+def api_get_vendor_revenue_advanced(
+    period: str = Query("day", pattern="^(day|week|month)$", description="Aggregation bucket: day, week, month"),
+    start_date: Optional[date] = Query(None, description="Start date (YYYY-MM-DD)"),
+    end_date: Optional[date] = Query(None, description="End date (YYYY-MM-DD)"),
+    category: Optional[str] = Query(None, description="Filter analytics by product category"),
+    product_id: Optional[uuid.UUID] = Query(None, description="Filter analytics by specific product UUID"),
+    vendor: VendorProfile = Depends(require_approved_vendor),
+    db: Session = Depends(get_db)
+):
+    try:
+        return get_advanced_revenue_analysis(
+            db=db,
+            period=period,
+            start_date=start_date,
+            end_date=end_date,
+            vendor_id=vendor.id,
+            category=category,
+            product_id=product_id,
+        )
+    except ValueError as e:
+        raise HTTPException(status_code=400, detail=str(e))
+

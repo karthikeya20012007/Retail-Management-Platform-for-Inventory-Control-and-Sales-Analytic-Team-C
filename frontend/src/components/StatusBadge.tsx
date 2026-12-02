@@ -8,8 +8,8 @@ interface StatusBadgeProps {
 }
 
 export const StatusBadge: React.FC<StatusBadgeProps> = ({ status, className = '', size = 'md' }) => {
-  let badgeStyles = 'bg-slate-100 text-slate-700 border-slate-200';
-  let dotColor = 'bg-slate-400';
+  let badgeStyles = 'bg-slate-100 dark:bg-slate-800 text-slate-700 dark:text-slate-300 border-slate-200 dark:border-slate-700';
+  let dotColor = 'bg-slate-400 dark:bg-slate-500';
 
   const s = String(status || '').toUpperCase();
 
@@ -18,13 +18,17 @@ export const StatusBadge: React.FC<StatusBadgeProps> = ({ status, className = ''
     case 'ACTIVE':
     case 'COMPLETED':
     case 'COMPLETE':
-      badgeStyles = 'bg-emerald-50 text-emerald-700 border-emerald-200';
+    case 'HEALTHY':
+    case 'IN_STOCK':
+      badgeStyles = 'bg-emerald-50 text-emerald-700 border-emerald-200/80 dark:bg-emerald-950/50 dark:text-emerald-300 dark:border-emerald-800/60';
       dotColor = 'bg-emerald-500';
       break;
 
     case 'PENDING':
     case 'PARTIAL':
-      badgeStyles = 'bg-amber-50 text-amber-800 border-amber-200';
+    case 'LOW_STOCK':
+    case 'PROCESSING':
+      badgeStyles = 'bg-amber-50 text-amber-800 border-amber-200/80 dark:bg-amber-950/50 dark:text-amber-300 dark:border-amber-800/60';
       dotColor = 'bg-amber-500';
       break;
 
@@ -32,40 +36,41 @@ export const StatusBadge: React.FC<StatusBadgeProps> = ({ status, className = ''
     case 'DISABLED':
     case 'CANCELLED':
     case 'UNAVAILABLE':
-      badgeStyles = 'bg-rose-50 text-rose-700 border-rose-200';
+    case 'OUT_OF_STOCK':
+      badgeStyles = 'bg-rose-50 text-rose-700 border-rose-200/80 dark:bg-rose-950/50 dark:text-rose-300 dark:border-rose-800/60';
       dotColor = 'bg-rose-500';
       break;
 
     case 'REFUNDED':
-      badgeStyles = 'bg-purple-50 text-purple-700 border-purple-200';
+      badgeStyles = 'bg-purple-50 text-purple-700 border-purple-200/80 dark:bg-purple-950/50 dark:text-purple-300 dark:border-purple-800/60';
       dotColor = 'bg-purple-500';
       break;
 
     case 'ADMIN':
-      badgeStyles = 'bg-slate-900 text-sky-300 border-slate-800';
-      dotColor = 'bg-sky-400';
+      badgeStyles = 'bg-purple-50 text-purple-700 border-purple-200 dark:bg-purple-950/60 dark:text-purple-300 dark:border-purple-800';
+      dotColor = 'bg-purple-500';
       break;
 
     case 'VENDOR':
-      badgeStyles = 'bg-blue-50 text-blue-700 border-blue-200';
-      dotColor = 'bg-blue-500';
+      badgeStyles = 'bg-indigo-50 text-indigo-700 border-indigo-200 dark:bg-indigo-950/60 dark:text-indigo-300 dark:border-indigo-800';
+      dotColor = 'bg-indigo-500';
       break;
 
     case 'CUSTOMER':
-      badgeStyles = 'bg-slate-100 text-slate-700 border-slate-200';
-      dotColor = 'bg-slate-400';
+      badgeStyles = 'bg-emerald-50 text-emerald-700 border-emerald-200 dark:bg-emerald-950/60 dark:text-emerald-300 dark:border-emerald-800';
+      dotColor = 'bg-emerald-500';
       break;
 
     default:
-      badgeStyles = 'bg-slate-100 text-slate-700 border-slate-200';
-      dotColor = 'bg-slate-400';
+      badgeStyles = 'bg-slate-100 dark:bg-slate-800 text-slate-700 dark:text-slate-300 border-slate-200 dark:border-slate-700';
+      dotColor = 'bg-slate-400 dark:bg-slate-500';
   }
 
-  const sizeClass = size === 'sm' ? 'px-1.5 py-0.2 text-[10px]' : 'px-2.5 py-0.5 text-xs';
+  const sizeClass = size === 'sm' ? 'px-2 py-0.5 text-[10px]' : 'px-2.5 py-0.5 text-xs';
 
   return (
     <span
-      className={`inline-flex items-center rounded-md font-semibold border ${sizeClass} ${badgeStyles} ${className}`}
+      className={`inline-flex items-center rounded-full font-medium border ${sizeClass} ${badgeStyles} ${className}`}
     >
       <span className={`w-1.5 h-1.5 mr-1.5 rounded-full shrink-0 ${dotColor}`} />
       <span>{status}</span>

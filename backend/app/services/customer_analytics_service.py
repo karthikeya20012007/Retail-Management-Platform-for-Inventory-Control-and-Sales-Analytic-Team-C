@@ -1,3 +1,4 @@
+import logging
 import math
 import uuid
 from datetime import datetime, timedelta, timezone
@@ -15,6 +16,8 @@ from sklearn.metrics import (
     silhouette_score,
 )
 from sklearn.preprocessing import StandardScaler
+
+logger = logging.getLogger(__name__)
 
 from backend.app.models.customer import CustomerProfile
 from backend.app.models.enums import OrderStatus, REVENUE_RECOGNIZED_ORDER_STATUSES
@@ -179,10 +182,12 @@ def get_customer_rfm_list(
     db: Session,
     observation_window_days: int = 365,
     page: int = 1,
-    page_size: int = 20
+    page_size: int = 20,
+    segment: Optional[str] = None,
+    search: Optional[str] = None,
 ) -> CustomerRFMListResponse:
     """
-    Returns paginated customer RFM records with their calculated metrics.
+    Returns paginated customer RFM records with their calculated metrics and assigned K-Means segment label.
     """
     if page < 1:
         page = 1
@@ -192,11 +197,35 @@ def get_customer_rfm_list(
         page_size = 100
 
     customers, rfm_dict = extract_rfm_records(db=db, observation_window_days=observation_window_days)
-    total = len(customers)
+    _, label_map = _compute_customer_segmentation(
+        db=db,
+        observation_window_days=observation_window_days,
+        track_mlflow=False,
+    )
+
+    for c in customers:
+        rfm_dict[c.id]["segment_label"] = label_map.get(c.id)
+
+    filtered_customers = customers
+    if segment and segment.strip() and segment.strip().upper() != "ALL":
+        seg_lower = segment.strip().lower()
+        filtered_customers = [
+            c for c in filtered_customers
+            if rfm_dict[c.id].get("segment_label") and rfm_dict[c.id]["segment_label"].lower() == seg_lower
+        ]
+
+    if search and search.strip():
+        q = search.strip().lower()
+        filtered_customers = [
+            c for c in filtered_customers
+            if q in str(c.id).lower()
+        ]
+
+    total = len(filtered_customers)
 
     start_idx = (page - 1) * page_size
     end_idx = start_idx + page_size
-    page_customers = customers[start_idx:end_idx]
+    page_customers = filtered_customers[start_idx:end_idx]
 
     items = [CustomerRFMItem(**rfm_dict[c.id]) for c in page_customers]
     total_pages = math.ceil(total / page_size) if total > 0 else 0
@@ -223,19 +252,29 @@ def segment_customers(
 ) -> CustomerSegmentationResponse:
     """
     Executes reproducible K-Means clustering on the customer base using RFM features.
-    
-    Implementation details:
-    - Feature set: [log1p(recency), log1p(frequency), log1p(monetary), log1p(aov)].
-    - Log1p stabilizes heavy-tailed spend and order frequency distributions.
-    - StandardScaler normalizes feature variance to prevent monetary dominance.
-    - Deterministic random_state=42 with explicit n_init=10.
-    - Evaluates k in candidate range [2, min(5, N-1)] using Silhouette Score & Davies-Bouldin Index.
-    - Multi-seed stability score computed using Adjusted Rand Index across 5 seeds.
-    - Unsupervised evaluation explanation documents why standard supervised 85% accuracy
-      is not applicable to unsupervised clustering.
-    - Dynamic centroid ranking maps clusters to interpretable business labels without hardcoding.
-    - Non-purchasing customers are assigned to an explicit inactive segment.
     """
+    resp, _ = _compute_customer_segmentation(
+        db=db,
+        observation_window_days=observation_window_days,
+        reference_date=reference_date,
+        target_k=target_k,
+        track_mlflow=True,
+    )
+    return resp
+
+
+def _compute_customer_segmentation(
+    db: Session,
+    observation_window_days: int = 365,
+    reference_date: Optional[datetime] = None,
+    target_k: Optional[int] = None,
+    track_mlflow: bool = True,
+) -> Tuple[CustomerSegmentationResponse, Dict[uuid.UUID, str]]:
+    """
+    Internal K-Means segmentation implementation returning both the summary response
+    and a per-customer segment_label lookup map.
+    """
+    label_map: Dict[uuid.UUID, str] = {}
     if observation_window_days <= 0:
         observation_window_days = 365
     if not reference_date:
@@ -249,26 +288,29 @@ def segment_customers(
 
     total_customers = len(customers)
     if total_customers == 0:
-        return CustomerSegmentationResponse(
-            status="INSUFFICIENT_CUSTOMERS",
-            observation_window_days=observation_window_days,
-            reference_date=reference_date,
-            total_customers_analyzed=0,
-            eligible_purchasers_count=0,
-            selected_k=0,
-            selection_rationale="No customer records present in the database.",
-            silhouette_score=None,
-            davies_bouldin_index=None,
-            calinski_harabasz_score=None,
-            stability_score=None,
-            target_accuracy_evaluation=(
-                "Unsupervised clustering has no ground-truth labels for a supervised 85% classification accuracy. "
-                "Instead, intrinsic mathematical validity is evaluated via the Silhouette Coefficient (measuring cohesion "
-                "and separation) and cross-seed stability using Adjusted Rand Index."
+        return (
+            CustomerSegmentationResponse(
+                status="INSUFFICIENT_CUSTOMERS",
+                observation_window_days=observation_window_days,
+                reference_date=reference_date,
+                total_customers_analyzed=0,
+                eligible_purchasers_count=0,
+                selected_k=0,
+                selection_rationale="No customer records present in the database.",
+                silhouette_score=None,
+                davies_bouldin_index=None,
+                calinski_harabasz_score=None,
+                stability_score=None,
+                target_accuracy_evaluation=(
+                    "Unsupervised clustering has no ground-truth labels for a supervised 85% classification accuracy. "
+                    "Instead, intrinsic mathematical validity is evaluated via the Silhouette Coefficient (measuring cohesion "
+                    "and separation) and cross-seed stability using Adjusted Rand Index."
+                ),
+                feature_set=["log1p(recency_days)", "log1p(frequency)", "log1p(monetary_spend)", "log1p(average_order_value)"],
+                segments=[],
+                diagnostics=[]
             ),
-            feature_set=["log1p(recency_days)", "log1p(frequency)", "log1p(monetary_spend)", "log1p(average_order_value)"],
-            segments=[],
-            diagnostics=[]
+            label_map,
         )
 
     # Filter active purchasers (frequency > 0)
@@ -281,9 +323,12 @@ def segment_customers(
     if inactive_records:
         n_inactive = len(inactive_records)
         pct_inactive = round((n_inactive / float(total_customers)) * 100.0, 2)
+        inactive_label = "Non-Purchasing / Inactive Leads"
+        for rec in inactive_records:
+            label_map[rec["customer_id"]] = inactive_label
         inactive_segment = ClusterProfileItem(
             cluster_id=-1,
-            segment_label="Non-Purchasing / Inactive Leads",
+            segment_label=inactive_label,
             description="Registered customers with zero completed orders during the observation window.",
             customer_count=n_inactive,
             percentage_of_total=pct_inactive,
@@ -297,28 +342,31 @@ def segment_customers(
     # Insufficient purchasing customers for K-Means (< 3)
     if n_active < 3:
         segments = [inactive_segment] if inactive_segment else []
-        return CustomerSegmentationResponse(
-            status="INSUFFICIENT_CUSTOMERS",
-            observation_window_days=observation_window_days,
-            reference_date=reference_date,
-            total_customers_analyzed=total_customers,
-            eligible_purchasers_count=n_active,
-            selected_k=0,
-            selection_rationale=(
-                f"Only {n_active} customer(s) have eligible completed purchases in the observation window. "
-                f"At least 3 purchasing customers are required to construct k>=2 clusters with valid silhouette scoring."
+        return (
+            CustomerSegmentationResponse(
+                status="INSUFFICIENT_CUSTOMERS",
+                observation_window_days=observation_window_days,
+                reference_date=reference_date,
+                total_customers_analyzed=total_customers,
+                eligible_purchasers_count=n_active,
+                selected_k=0,
+                selection_rationale=(
+                    f"Only {n_active} customer(s) have eligible completed purchases in the observation window. "
+                    f"At least 3 purchasing customers are required to construct k>=2 clusters with valid silhouette scoring."
+                ),
+                silhouette_score=None,
+                davies_bouldin_index=None,
+                calinski_harabasz_score=None,
+                stability_score=None,
+                target_accuracy_evaluation=(
+                    "Unsupervised clustering has no ground-truth labels for a supervised 85% accuracy metric. "
+                    "Clustering requires sufficient sample size (N >= 3) to compute cluster separation metrics."
+                ),
+                feature_set=["log1p(recency_days)", "log1p(frequency)", "log1p(monetary_spend)", "log1p(average_order_value)"],
+                segments=segments,
+                diagnostics=[]
             ),
-            silhouette_score=None,
-            davies_bouldin_index=None,
-            calinski_harabasz_score=None,
-            stability_score=None,
-            target_accuracy_evaluation=(
-                "Unsupervised clustering has no ground-truth labels for a supervised 85% accuracy metric. "
-                "Clustering requires sufficient sample size (N >= 3) to compute cluster separation metrics."
-            ),
-            feature_set=["log1p(recency_days)", "log1p(frequency)", "log1p(monetary_spend)", "log1p(average_order_value)"],
-            segments=segments,
-            diagnostics=[]
+            label_map,
         )
 
     # Build raw feature matrix: [R, F, M, AOV]
@@ -342,22 +390,25 @@ def segment_customers(
     # Check for degenerate zero variance
     if np.all(np.isclose(X_scaled, X_scaled[0])):
         segments = [inactive_segment] if inactive_segment else []
-        return CustomerSegmentationResponse(
-            status="DEGENERATE_DATA",
-            observation_window_days=observation_window_days,
-            reference_date=reference_date,
-            total_customers_analyzed=total_customers,
-            eligible_purchasers_count=n_active,
-            selected_k=0,
-            selection_rationale="All purchasing customers have identical RFM features; clustering cannot differentiate segments.",
-            silhouette_score=None,
-            davies_bouldin_index=None,
-            calinski_harabasz_score=None,
-            stability_score=None,
-            target_accuracy_evaluation="Degenerate zero-variance data collapses all clusters into a single point.",
-            feature_set=["log1p(recency_days)", "log1p(frequency)", "log1p(monetary_spend)", "log1p(average_order_value)"],
-            segments=segments,
-            diagnostics=[]
+        return (
+            CustomerSegmentationResponse(
+                status="DEGENERATE_DATA",
+                observation_window_days=observation_window_days,
+                reference_date=reference_date,
+                total_customers_analyzed=total_customers,
+                eligible_purchasers_count=n_active,
+                selected_k=0,
+                selection_rationale="All purchasing customers have identical RFM features; clustering cannot differentiate segments.",
+                silhouette_score=None,
+                davies_bouldin_index=None,
+                calinski_harabasz_score=None,
+                stability_score=None,
+                target_accuracy_evaluation="Degenerate zero-variance data collapses all clusters into a single point.",
+                feature_set=["log1p(recency_days)", "log1p(frequency)", "log1p(monetary_spend)", "log1p(average_order_value)"],
+                segments=segments,
+                diagnostics=[]
+            ),
+            label_map,
         )
 
     # Candidate k evaluation range: [2, min(5, n_active - 1)]
@@ -367,7 +418,7 @@ def segment_customers(
     best_sil = -2.0
 
     for k in range(2, max_k + 1):
-        km = KMeans(n_clusters=k, random_state=42, n_init=10)
+        km = KMeans(n_clusters=k, random_state=42, n_init=1)
         labels = km.fit_predict(X_scaled)
         unique_labels = np.unique(labels)
 
@@ -401,7 +452,7 @@ def segment_customers(
         rationale = f"Selected k={selected_k} based on optimal Silhouette score ({round(best_sil, 4)}) across candidate range [2, {max_k}]."
 
     # Fit final K-Means model with selected_k
-    final_km = KMeans(n_clusters=selected_k, random_state=42, n_init=10)
+    final_km = KMeans(n_clusters=selected_k, random_state=42, n_init=1)
     final_labels = final_km.fit_predict(X_scaled)
 
     # Compute final metrics on scaled feature space
@@ -413,7 +464,7 @@ def segment_customers(
     seeds = [42, 100, 2024, 777, 999]
     ari_scores = []
     for s in seeds[1:]:
-        km_seed = KMeans(n_clusters=selected_k, random_state=s, n_init=10)
+        km_seed = KMeans(n_clusters=selected_k, random_state=s, n_init=1)
         seed_labels = km_seed.fit_predict(X_scaled)
         ari = adjusted_rand_score(final_labels, seed_labels)
         ari_scores.append(ari)
@@ -462,6 +513,7 @@ def segment_customers(
     scored_clusters.sort(key=lambda x: x[1], reverse=True)
 
     # Dynamic label mapping based on rank and characteristics
+    cluster_id_to_label: Dict[int, str] = {}
     for rank, (c_id, score, d) in enumerate(scored_clusters):
         pct = round((d["count"] / float(total_customers)) * 100.0, 2)
         mean_r = round(d["mean_r"], 1)
@@ -496,6 +548,7 @@ def segment_customers(
             desc = f"Balanced engagement profile (${mean_m} spend, {mean_f} orders, {mean_r}d recency)."
             action = "Nurture with targeted category discounts and product recommendation carousels."
 
+        cluster_id_to_label[c_id] = label
         cluster_profiles.append(
             ClusterProfileItem(
                 cluster_id=c_id,
@@ -511,6 +564,9 @@ def segment_customers(
             )
         )
 
+    for rec, c_idx in zip(active_records, final_labels):
+        label_map[rec["customer_id"]] = cluster_id_to_label[int(c_idx)]
+
     # Sort cluster profiles by cluster_id ascending
     cluster_profiles.sort(key=lambda p: p.cluster_id)
     if inactive_segment:
@@ -524,22 +580,46 @@ def segment_customers(
         f"(3) Multi-Seed ARI Stability ({stability_score}%), verifying that cluster assignments are deterministic and robust against random restarts."
     )
 
-    return CustomerSegmentationResponse(
-        status="SUCCESS",
-        observation_window_days=observation_window_days,
-        reference_date=reference_date,
-        total_customers_analyzed=total_customers,
-        eligible_purchasers_count=n_active,
-        selected_k=selected_k,
-        selection_rationale=rationale,
-        silhouette_score=round(final_sil, 4),
-        davies_bouldin_index=round(final_db, 4),
-        calinski_harabasz_score=round(final_ch, 2),
-        stability_score=stability_score,
-        target_accuracy_evaluation=accuracy_explanation,
-        feature_set=["log1p(recency_days)", "log1p(frequency)", "log1p(monetary_spend)", "log1p(average_order_value)"],
-        segments=cluster_profiles,
-        diagnostics=candidate_scores
+    # MLflow Tracking & Model Registry Integration (safe, non-blocking)
+    if track_mlflow:
+        try:
+            from backend.app.services.mlflow_service import track_customer_segmentation_run
+            track_customer_segmentation_run(
+                selected_k=selected_k,
+                candidate_scores=candidate_scores,
+                silhouette=round(final_sil, 4),
+                davies_bouldin=round(final_db, 4),
+                calinski_harabasz=round(final_ch, 2),
+                stability_score=stability_score,
+                n_active=n_active,
+                total_customers=total_customers,
+                feature_set=["log1p(recency_days)", "log1p(frequency)", "log1p(monetary_spend)", "log1p(average_order_value)"],
+                cluster_profiles=cluster_profiles,
+                fitted_kmeans=final_km,
+                sync=False,
+            )
+        except Exception as mlflow_err:
+            logger.warning(f"Customer segmentation MLflow tracking bypassed: {mlflow_err}")
+
+    return (
+        CustomerSegmentationResponse(
+            status="SUCCESS",
+            observation_window_days=observation_window_days,
+            reference_date=reference_date,
+            total_customers_analyzed=total_customers,
+            eligible_purchasers_count=n_active,
+            selected_k=selected_k,
+            selection_rationale=rationale,
+            silhouette_score=round(final_sil, 4),
+            davies_bouldin_index=round(final_db, 4),
+            calinski_harabasz_score=round(final_ch, 2),
+            stability_score=stability_score,
+            target_accuracy_evaluation=accuracy_explanation,
+            feature_set=["log1p(recency_days)", "log1p(frequency)", "log1p(monetary_spend)", "log1p(average_order_value)"],
+            segments=cluster_profiles,
+            diagnostics=candidate_scores
+        ),
+        label_map,
     )
 
 

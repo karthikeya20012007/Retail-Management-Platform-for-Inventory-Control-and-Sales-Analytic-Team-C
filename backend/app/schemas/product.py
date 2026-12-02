@@ -58,3 +58,22 @@ class ProductListResponse(BaseModel):
     page: int
     page_size: int
     total_pages: int
+
+
+class CategoryCountItem(BaseModel):
+    category: str
+    product_count: int
+
+
+class StorefrontVendorHighlight(BaseModel):
+    vendor_id: uuid.UUID
+    store_name: str
+    primary_category: Optional[str] = None
+    published_product_count: int
+
+
+class StorefrontSummaryResponse(BaseModel):
+    published_products_count: int
+    approved_vendors_count: int
+    category_counts: List[CategoryCountItem]
+    featured_vendors: List[StorefrontVendorHighlight]
